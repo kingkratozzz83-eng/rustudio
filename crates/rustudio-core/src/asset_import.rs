@@ -374,7 +374,12 @@ fn insert_fbx_keyframe_sequence(dom: &mut WeakDom, parent: Ref, stem: &str, clip
 fn import_obj_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<WeakDom, String> {
     let parsed = mesh::parse(bytes)?;
     let mesh_uri = register_uri("model.obj", bytes.to_vec());
-    let (mut color, mut tex_uri) = ([163.0 / 255.0, 162.0 / 255.0, 165.0 / 255.0], None);
+    let default_col = if parsed.colors.is_empty() {
+        [163.0 / 255.0, 162.0 / 255.0, 165.0 / 255.0]
+    } else {
+        [1.0, 1.0, 1.0]
+    };
+    let (mut color, mut tex_uri) = (default_col, None);
     if !src.is_empty() {
         if let Some((kd, map_kd)) = parse_obj_mtl(bytes, src) {
             if let Some(c) = kd {
@@ -613,6 +618,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
     struct PrimOut {
         name: String,
         geom: fbx::Geometry,
+        vcols: Vec<[u8; 4]>,
         color: [f32; 3],
         alpha: f32,
         alpha_mode: u32,
@@ -676,6 +682,10 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                             .get("TEXCOORD_0")
                             .and_then(|v| v.as_u64())
                             .and_then(|i| gltf_read_vec2(&buffers, &buffer_views, &accessors, i as usize));
+                        let raw_col = attrs
+                            .get("COLOR_0")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|i| gltf_read_colors(&buffers, &buffer_views, &accessors, i as usize));
                         let indices: Vec<usize> = match prim.get("indices").and_then(|v| v.as_u64()) {
                             Some(i) => gltf_read_indices(&buffers, &buffer_views, &accessors, i as usize)
                                 .unwrap_or_default(),
@@ -688,6 +698,11 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                         let mut positions = Vec::with_capacity(indices.len());
                         let mut normals = Vec::with_capacity(indices.len());
                         let mut uvs = Vec::with_capacity(indices.len());
+                        let mut vcols = if raw_col.is_some() {
+                            Vec::with_capacity(indices.len())
+                        } else {
+                            Vec::new()
+                        };
                         for tri in indices.chunks_exact(3) {
                             let tri = if flip_winding {
                                 [tri[0], tri[2], tri[1]]
@@ -718,6 +733,9 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                                         .and_then(|us| us.get(idx).copied())
                                         .unwrap_or(Vec2::ZERO),
                                 );
+                                if let Some(cols) = raw_col.as_ref() {
+                                    vcols.push(cols.get(idx).copied().unwrap_or([255, 255, 255, 255]));
+                                }
                             }
                         }
                         if positions.is_empty() {
@@ -799,6 +817,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                         out_prims.push(PrimOut {
                             name: prim_name,
                             geom: fbx::Geometry { positions, normals, uvs },
+                            vcols,
                             color,
                             // glTF 2.0 OPAQUE (also the default) ignores
                             // baseColorFactor.a, even when it is zero.
@@ -847,7 +866,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
     };
 
     for (i, p) in out_prims.into_iter().enumerate() {
-        let mesh_uri = register_uri(&format!("gltf_{i}.mesh"), fbx::mesh_v2(&p.geom));
+        let mesh_uri = register_uri(&format!("gltf_{i}.mesh"), mesh_v2_with_colors(&p.geom, &p.vcols));
         let (centre, size) = bounds_of(&p.geom.positions);
         let needs_sa = p.normal_tex.is_some()
             || p.rough_tex.is_some()
@@ -1337,6 +1356,103 @@ fn gltf_accessor_layout<'a>(
         return None;
     }
     Some((data, count, stride, comp_type))
+}
+
+fn gltf_read_colors(
+    buffers: &[Vec<u8>],
+    views: &[serde_json::Value],
+    accessors: &[serde_json::Value],
+    idx: usize,
+) -> Option<Vec<[u8; 4]>> {
+    let acc = accessors.get(idx)?;
+    let comps: usize = match acc.get("type")?.as_str()? {
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => return None,
+    };
+    let comp_type = acc.get("componentType")?.as_u64()?;
+    let elem_bytes = match comp_type {
+        5126 => comps * 4,
+        5121 => comps,
+        5123 => comps * 2,
+        _ => return None,
+    };
+    let (data, count, stride, _) = gltf_accessor_layout(buffers, views, accessors, idx, elem_bytes)?;
+    let to_srgb_u8 = |v: f32| (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let o = i * stride;
+        let rgba = match comp_type {
+            5126 => {
+                let r = f32::from_le_bytes(data[o..o + 4].try_into().ok()?);
+                let g = f32::from_le_bytes(data[o + 4..o + 8].try_into().ok()?);
+                let b = f32::from_le_bytes(data[o + 8..o + 12].try_into().ok()?);
+                let a = if comps == 4 {
+                    f32::from_le_bytes(data[o + 12..o + 16].try_into().ok()?)
+                } else {
+                    1.0
+                };
+                [
+                    to_srgb_u8(r),
+                    to_srgb_u8(g),
+                    to_srgb_u8(b),
+                    (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
+            }
+            5121 => {
+                let r = data[o] as f32 / 255.0;
+                let g = data[o + 1] as f32 / 255.0;
+                let b = data[o + 2] as f32 / 255.0;
+                let a = if comps == 4 { data[o + 3] } else { 255 };
+                [to_srgb_u8(r), to_srgb_u8(g), to_srgb_u8(b), a]
+            }
+            5123 => {
+                let r = u16::from_le_bytes(data[o..o + 2].try_into().ok()?) as f32 / 65535.0;
+                let g = u16::from_le_bytes(data[o + 2..o + 4].try_into().ok()?) as f32 / 65535.0;
+                let b = u16::from_le_bytes(data[o + 4..o + 6].try_into().ok()?) as f32 / 65535.0;
+                let a = if comps == 4 {
+                    let av = u16::from_le_bytes(data[o + 6..o + 8].try_into().ok()?) as f32 / 65535.0;
+                    (av.clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    255
+                };
+                [to_srgb_u8(r), to_srgb_u8(g), to_srgb_u8(b), a]
+            }
+            _ => return None,
+        };
+        out.push(rgba);
+    }
+    Some(out)
+}
+
+fn mesh_v2_with_colors(g: &fbx::Geometry, vcols: &[[u8; 4]]) -> Vec<u8> {
+    let n = g.positions.len();
+    if vcols.len() != n || vcols.iter().all(|c| *c == [255, 255, 255, 255]) {
+        return fbx::mesh_v2(g);
+    }
+    let mut b = Vec::with_capacity(32 + n * 40 + (n / 3) * 12);
+    b.extend_from_slice(b"version 2.00\n");
+    b.extend_from_slice(&12u16.to_le_bytes());
+    b.push(40);
+    b.push(12);
+    b.extend_from_slice(&(n as u32).to_le_bytes());
+    b.extend_from_slice(&((n / 3) as u32).to_le_bytes());
+    for i in 0..n {
+        let p = g.positions[i];
+        let nn = g.normals.get(i).copied().unwrap_or(Vec3::Y);
+        let uv = g.uvs.get(i).copied().unwrap_or(Vec2::ZERO);
+        for f in [p.x, p.y, p.z, nn.x, nn.y, nn.z, uv.x, uv.y] {
+            b.extend_from_slice(&f.to_le_bytes());
+        }
+        b.extend_from_slice(&[0u8; 4]);
+        b.extend_from_slice(&vcols[i]);
+    }
+    for t in 0..n / 3 {
+        for k in 0..3 {
+            b.extend_from_slice(&((t * 3 + k) as u32).to_le_bytes());
+        }
+    }
+    b
 }
 
 fn gltf_read_vec3(

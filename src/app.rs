@@ -2595,6 +2595,17 @@ impl Editor {
                 Ok(dom) => {
                     let label = done.path.display().to_string();
                     self.paste_imported_dom(dom, done.parent, done.drop_target, &label);
+                    let stem = done
+                        .path
+                        .file_stem()
+                        .or_else(|| done.path.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| label.clone());
+                    self.show_mobile_toast(
+                        "cube",
+                        format!("Model dimasukkan: {stem}"),
+                        crate::mobile_ui::ActionToastTone::Neutral,
+                    );
                 }
                 Err(e) => {
                     self.error(format!("Failed to insert {}: {e}", done.path.display()));

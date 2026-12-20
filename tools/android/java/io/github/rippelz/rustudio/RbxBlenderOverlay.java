@@ -1,20 +1,21 @@
 package io.github.rippelz.rustudio;
 
-import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -23,9 +24,12 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -70,12 +74,25 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class RbxBlenderActivity extends Activity {
-    public static final String EXTRA_IMPORT_PATH = "io.github.rippelz.rustudio.EXTRA_IMPORT_PATH";
+/**
+ * In-Activity fullscreen overlay hosting RBX Blender inside RustudioActivity.
+ * Keeping everything inside RustudioActivity prevents onStop()/onDestroy() from
+ * tearing down the Vulkan/GLES surface or resetting the open map.
+ */
+public class RbxBlenderOverlay {
+    public interface Callback {
+        void onModelExported(String absPath);
+        void onClosed();
+    }
+
     private static final String ASSET_HOST = "appassets.androidplatform.net";
     private static final String ASSET_PREFIX = "rbx-blender/";
     private static final int PORT = 8787;
+    private static final int BG_COLOR = Color.parseColor("#0B1020");
 
+    private final RustudioActivity activity;
+    private Callback callback;
+    private Dialog dialog;
     private FrameLayout root;
     private WebView w;
     private FrameLayout floatWin;
@@ -84,40 +101,51 @@ public class RbxBlenderActivity extends Activity {
     private TextView floatBubble;
     private ServerSocket ss;
     private volatile boolean running = false;
+    private volatile boolean closing = false;
+    private volatile boolean cleaned = false;
     private final AtomicInteger seq = new AtomicInteger();
     private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> waiting = new ConcurrentHashMap<>();
 
+    public RbxBlenderOverlay(RustudioActivity activity) {
+        this.activity = activity;
+    }
+
+    public boolean isShowing() {
+        return dialog != null && dialog.isShowing() && !closing;
+    }
+
     private void toast(String m) {
-        runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_SHORT).show());
+        activity.runOnUiThread(() -> Toast.makeText(activity, m, Toast.LENGTH_SHORT).show());
     }
 
     private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Math.round(v * activity.getResources().getDisplayMetrics().density);
     }
 
-    private void applyFullscreen() {
+    @SuppressWarnings("deprecation")
+    private void applyFullscreen(Window win) {
+        if (win == null) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                WindowManager.LayoutParams lp = win.getAttributes();
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                getWindow().setAttributes(lp);
+                win.setAttributes(lp);
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                getWindow().setDecorFitsSystemWindows(false);
-                WindowInsetsController c = getWindow().getInsetsController();
+                win.setDecorFitsSystemWindows(false);
+                WindowInsetsController c = win.getInsetsController();
                 if (c != null) {
                     c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                     c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 }
             } else {
-                @SuppressWarnings("deprecation")
                 int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         | View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
-                getWindow().getDecorView().setSystemUiVisibility(flags);
+                win.getDecorView().setSystemUiVisibility(flags);
             }
         } catch (Exception ignored) { }
     }
@@ -155,7 +183,7 @@ public class RbxBlenderActivity extends Activity {
             return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
         }
         try {
-            InputStream in = getAssets().open(ASSET_PREFIX + rel);
+            InputStream in = activity.getAssets().open(ASSET_PREFIX + rel);
             String mime = assetMime(rel);
             String enc = (mime.startsWith("text/") || mime.equals("application/json") || mime.equals("image/svg+xml") || mime.equals("application/manifest+json"))
                     ? "UTF-8" : null;
@@ -165,16 +193,57 @@ public class RbxBlenderActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
-        applyFullscreen();
-        root = new FrameLayout(this);
-        w = new WebView(this);
+    public void show(Callback cb) {
+        this.callback = cb;
+        this.closing = false;
+        this.cleaned = false;
+
+        dialog = new Dialog(activity, android.R.style.Theme_NoTitleBar_Fullscreen) {
+            @Override
+            public void onBackPressed() {
+                if (floatWin != null && floatWin.getVisibility() == View.VISIBLE) {
+                    if (floatWeb != null && floatWeb.canGoBack()) {
+                        floatWeb.goBack();
+                    } else {
+                        minimizeFloatingWeb();
+                    }
+                    return;
+                }
+                closeAnimated(null);
+            }
+
+            @Override
+            public void onWindowFocusChanged(boolean hasFocus) {
+                super.onWindowFocusChanged(hasFocus);
+                if (hasFocus) {
+                    applyFullscreen(getWindow());
+                }
+            }
+        };
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(false);
+        dialog.setCanceledOnTouchOutside(false);
+
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setWindowAnimations(0);
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            applyFullscreen(win);
+        }
+
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(BG_COLOR);
+
+        w = new WebView(activity);
+        w.setBackgroundColor(BG_COLOR);
         w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         root.addView(w, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(root);
+
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -190,61 +259,87 @@ public class RbxBlenderActivity extends Activity {
         });
         w.setWebChromeClient(new WebChromeClient());
         w.addJavascriptInterface(new Bridge(), "Android");
+
+        dialog.setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dialog.setOnDismissListener(d -> cleanupResources(false));
+
+        root.setAlpha(0f);
+        root.setTranslationY(dp(20));
+        dialog.show();
+        if (win != null) {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            applyFullscreen(win);
+        }
         w.loadUrl("https://" + ASSET_HOST + "/index.html");
+        root.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(220)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        applyFullscreen();
-        if (w != null) {
-            w.onResume();
-        }
-    }
-
-    @Override
-    protected void onPause() {
-        if (w != null) {
-            w.onPause();
-        }
-        super.onPause();
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyFullscreen();
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (floatWin != null && floatWin.getVisibility() == View.VISIBLE) {
-            if (floatWeb != null && floatWeb.canGoBack()) {
-                floatWeb.goBack();
+    public void closeAnimated(Runnable afterClose) {
+        activity.runOnUiThread(() -> {
+            if (closing) return;
+            closing = true;
+            stopMcp0();
+            if (root != null) {
+                root.animate().cancel();
+                root.animate()
+                        .alpha(0f)
+                        .translationY(dp(16))
+                        .setDuration(160)
+                        .setInterpolator(new AccelerateInterpolator())
+                        .withEndAction(() -> {
+                            cleanupResources(true);
+                            if (afterClose != null) afterClose.run();
+                        })
+                        .start();
             } else {
-                minimizeFloatingWeb();
+                cleanupResources(true);
+                if (afterClose != null) afterClose.run();
             }
-            return;
-        }
-        setResult(RESULT_CANCELED);
-        finish();
+        });
     }
 
-    @Override
-    protected void onDestroy() {
+    public void dismissImmediate() {
+        closing = true;
+        cleanupResources(true);
+    }
+
+    private void cleanupResources(boolean dismissDialog) {
+        if (cleaned) return;
+        cleaned = true;
         stopMcp0();
         if (floatWeb != null) {
             try { floatWeb.destroy(); } catch (Exception ignored) { }
             floatWeb = null;
         }
         if (root != null) {
+            try { root.animate().cancel(); } catch (Exception ignored) { }
             try { root.removeAllViews(); } catch (Exception ignored) { }
+            root = null;
         }
         if (w != null) {
+            try { w.onPause(); } catch (Exception ignored) { }
             try { w.destroy(); } catch (Exception ignored) { }
             w = null;
         }
-        super.onDestroy();
+        if (dismissDialog && dialog != null) {
+            try {
+                if (dialog.isShowing()) {
+                    dialog.dismiss();
+                }
+            } catch (Exception ignored) { }
+        }
+        dialog = null;
+        Callback cb = callback;
+        callback = null;
+        if (cb != null) {
+            cb.onClosed();
+        }
     }
 
     private String sanitizeExportName(String name) {
@@ -266,7 +361,7 @@ public class RbxBlenderActivity extends Activity {
 
     private void writeExportAndReturn(String name, byte[] bytes) {
         try {
-            File dir = new File(getCacheDir(), "rbx_blender_exports");
+            File dir = new File(activity.getCacheDir(), "rbx_blender_exports");
             if (!dir.exists() && !dir.mkdirs()) {
                 throw new Exception("Tidak bisa membuat folder ekspor sementara");
             }
@@ -276,11 +371,12 @@ public class RbxBlenderActivity extends Activity {
                 fos.flush();
             }
             final String absPath = outFile.getAbsolutePath();
-            runOnUiThread(() -> {
-                Intent result = new Intent();
-                result.putExtra(EXTRA_IMPORT_PATH, absPath);
-                setResult(RESULT_OK, result);
-                finish();
+            activity.runOnUiThread(() -> {
+                Callback cb = callback;
+                if (cb != null) {
+                    cb.onModelExported(absPath);
+                }
+                closeAnimated(null);
             });
         } catch (Exception e) {
             toast("Gagal mengirim ke RuStudio: " + e.getMessage());
@@ -289,7 +385,7 @@ public class RbxBlenderActivity extends Activity {
 
     /* ---------- In-App Floating Window (Draggable, Resizable, Minimizable) ---------- */
     private TextView makeWinBtn(String label, int bgColor, View.OnClickListener onClick) {
-        TextView tv = new TextView(this);
+        TextView tv = new TextView(activity);
         tv.setText(label);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(12);
@@ -307,12 +403,12 @@ public class RbxBlenderActivity extends Activity {
     }
 
     private void ensureFloatingWindow() {
-        if (floatWin != null) return;
-        DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (floatWin != null || root == null) return;
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
         int initW = Math.min(Math.max(dp(320), (int) (dm.widthPixels * 0.48f)), dm.widthPixels - dp(24));
         int initH = Math.min(Math.max(dp(240), (int) (dm.heightPixels * 0.78f)), dm.heightPixels - dp(24));
 
-        floatWin = new FrameLayout(this);
+        floatWin = new FrameLayout(activity);
         GradientDrawable shellBg = new GradientDrawable();
         shellBg.setColor(Color.argb(242, 16, 20, 32));
         shellBg.setCornerRadius(dp(14));
@@ -321,18 +417,18 @@ public class RbxBlenderActivity extends Activity {
         floatWin.setClipToOutline(true);
         floatWin.setElevation(dp(14));
 
-        LinearLayout col = new LinearLayout(this);
+        LinearLayout col = new LinearLayout(activity);
         col.setOrientation(LinearLayout.VERTICAL);
         floatWin.addView(col, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10), dp(5), dp(6), dp(5));
         bar.setBackgroundColor(Color.argb(255, 24, 30, 48));
 
-        floatTitle = new TextView(this);
+        floatTitle = new TextView(activity);
         floatTitle.setText("AI Floating");
         floatTitle.setTextColor(Color.WHITE);
         floatTitle.setTextSize(12);
@@ -354,6 +450,7 @@ public class RbxBlenderActivity extends Activity {
             float sx, sy, ox, oy;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
+                if (root == null || floatWin == null) return false;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         sx = e.getRawX();
@@ -376,7 +473,7 @@ public class RbxBlenderActivity extends Activity {
         col.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
 
-        floatWeb = new WebView(this);
+        floatWeb = new WebView(activity);
         WebSettings ws = floatWeb.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
@@ -397,7 +494,7 @@ public class RbxBlenderActivity extends Activity {
                 String u = request.getUrl() != null ? request.getUrl().toString() : "";
                 if (u.startsWith("http://") || u.startsWith("https://")) return false;
                 try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 } catch (Exception ignored) { }
                 return true;
             }
@@ -406,7 +503,7 @@ public class RbxBlenderActivity extends Activity {
         col.addView(floatWeb, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View grip = new View(this);
+        View grip = new View(activity);
         GradientDrawable gripBg = new GradientDrawable();
         gripBg.setColor(Color.argb(170, 124, 156, 255));
         gripBg.setCornerRadius(dp(4));
@@ -419,6 +516,7 @@ public class RbxBlenderActivity extends Activity {
             int sw, sh;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
+                if (root == null || floatWin == null) return false;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         sx = e.getRawX();
@@ -447,7 +545,7 @@ public class RbxBlenderActivity extends Activity {
         floatWin.setVisibility(View.GONE);
         root.addView(floatWin);
 
-        floatBubble = new TextView(this);
+        floatBubble = new TextView(activity);
         floatBubble.setText("AI");
         floatBubble.setTextColor(Color.WHITE);
         floatBubble.setTextSize(12);
@@ -469,6 +567,7 @@ public class RbxBlenderActivity extends Activity {
             boolean moved;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
+                if (root == null || floatBubble == null || floatWin == null) return false;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         sx = e.getRawX();
@@ -501,8 +600,9 @@ public class RbxBlenderActivity extends Activity {
     }
 
     private void openFloatingWeb0(String url, String title) {
-        runOnUiThread(() -> {
+        activity.runOnUiThread(() -> {
             ensureFloatingWindow();
+            if (floatWin == null || floatWeb == null) return;
             if (title != null && !title.trim().isEmpty()) {
                 floatTitle.setText(title.trim());
                 String shortLbl = title.trim().length() > 3 ? title.trim().substring(0, 2).toUpperCase(Locale.ROOT) : title.trim().toUpperCase(Locale.ROOT);
@@ -520,7 +620,7 @@ public class RbxBlenderActivity extends Activity {
     }
 
     private void minimizeFloatingWeb() {
-        runOnUiThread(() -> {
+        activity.runOnUiThread(() -> {
             if (floatWin != null) floatWin.setVisibility(View.GONE);
             if (floatBubble != null) {
                 floatBubble.setVisibility(View.VISIBLE);
@@ -530,7 +630,7 @@ public class RbxBlenderActivity extends Activity {
     }
 
     private void closeFloatingWeb() {
-        runOnUiThread(() -> {
+        activity.runOnUiThread(() -> {
             if (floatWin != null) floatWin.setVisibility(View.GONE);
             if (floatBubble != null) floatBubble.setVisibility(View.GONE);
         });
@@ -555,16 +655,16 @@ public class RbxBlenderActivity extends Activity {
                     v.put(MediaStore.Downloads.DISPLAY_NAME, name);
                     v.put(MediaStore.Downloads.MIME_TYPE, mime != null && !mime.isEmpty() ? mime : guessMime(name));
                     v.put(MediaStore.Downloads.RELATIVE_PATH, "Download");
-                    Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    Uri u = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                     if (u == null) throw new Exception("MediaStore insert returned null");
-                    try (OutputStream o = getContentResolver().openOutputStream(u)) {
+                    try (OutputStream o = activity.getContentResolver().openOutputStream(u)) {
                         if (o == null) throw new Exception("OutputStream null");
                         o.write(bytes);
                     }
                     toast("Tersimpan di Download/" + name);
                 } else {
-                    File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                    if (dir == null) dir = new File(getFilesDir(), "Exports");
+                    File dir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dir == null) dir = new File(activity.getFilesDir(), "Exports");
                     if (!dir.exists()) dir.mkdirs();
                     String safe = name == null ? "export.bin" : name.replace('/', '_').replace('\\', '_');
                     File out = new File(dir, safe);
@@ -596,10 +696,7 @@ public class RbxBlenderActivity extends Activity {
 
         @JavascriptInterface
         public void closeToRustudio() {
-            runOnUiThread(() -> {
-                setResult(RESULT_CANCELED);
-                finish();
-            });
+            closeAnimated(null);
         }
 
         @JavascriptInterface
@@ -619,12 +716,12 @@ public class RbxBlenderActivity extends Activity {
 
         @JavascriptInterface
         public void copy(String t) {
-            runOnUiThread(() -> {
-                ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            activity.runOnUiThread(() -> {
+                ClipboardManager c = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (c != null) {
                     c.setPrimaryClip(ClipData.newPlainText("rbx", t));
                 }
-                Toast.makeText(RbxBlenderActivity.this, "Disalin", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "Disalin", Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -641,7 +738,7 @@ public class RbxBlenderActivity extends Activity {
         @JavascriptInterface
         public String listInstalledApps() {
             try {
-                PackageManager pm = getPackageManager();
+                PackageManager pm = activity.getPackageManager();
                 Intent main = new Intent(Intent.ACTION_MAIN, null);
                 main.addCategory(Intent.CATEGORY_LAUNCHER);
                 List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
@@ -654,7 +751,7 @@ public class RbxBlenderActivity extends Activity {
                     }
                 });
                 Set<String> seen = new HashSet<>();
-                String selfPkg = getPackageName();
+                String selfPkg = activity.getPackageName();
                 JSONArray arr = new JSONArray();
                 for (ResolveInfo ri : list) {
                     if (ri.activityInfo == null) continue;
@@ -685,7 +782,7 @@ public class RbxBlenderActivity extends Activity {
         private boolean openAppInternal(String packageName, boolean floating) {
             if (packageName == null || packageName.trim().isEmpty()) return false;
             try {
-                Intent intent = getPackageManager().getLaunchIntentForPackage(packageName.trim());
+                Intent intent = activity.getPackageManager().getLaunchIntentForPackage(packageName.trim());
                 if (intent == null) {
                     toast("Aplikasi tidak ditemukan: " + packageName);
                     return false;
@@ -694,7 +791,7 @@ public class RbxBlenderActivity extends Activity {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                             | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
                             | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-                    DisplayMetrics dm = getResources().getDisplayMetrics();
+                    DisplayMetrics dm = activity.getResources().getDisplayMetrics();
                     int fw = (int) (dm.widthPixels * 0.48f);
                     int fh = (int) (dm.heightPixels * 0.80f);
                     int left = dm.widthPixels - fw - dp(16);
@@ -705,10 +802,10 @@ public class RbxBlenderActivity extends Activity {
                         Method m = ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class);
                         m.invoke(opts, 5);
                     } catch (Exception ignored) { }
-                    startActivity(intent, opts.toBundle());
+                    activity.startActivity(intent, opts.toBundle());
                 } else {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                    startActivity(intent);
+                    activity.startActivity(intent);
                 }
                 return true;
             } catch (Exception e) {
@@ -751,7 +848,11 @@ public class RbxBlenderActivity extends Activity {
             s.bind(new InetSocketAddress(InetAddress.getByName(lan ? "0.0.0.0" : "127.0.0.1"), PORT));
             ss = s;
             running = true;
-            runOnUiThread(() -> getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            activity.runOnUiThread(() -> {
+                if (dialog != null && dialog.getWindow() != null) {
+                    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
             new Thread(() -> {
                 while (running) {
                     try {
@@ -770,7 +871,11 @@ public class RbxBlenderActivity extends Activity {
         if (!running) return;
         running = false;
         try { ss.close(); } catch (Exception ignored) { }
-        runOnUiThread(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+        activity.runOnUiThread(() -> {
+            if (dialog != null && dialog.getWindow() != null) {
+                dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
     }
 
     private String readLine(InputStream in) throws Exception {
@@ -835,7 +940,7 @@ public class RbxBlenderActivity extends Activity {
         LinkedBlockingQueue<String> q = new LinkedBlockingQueue<>();
         waiting.put(id, q);
         final String js = "mcpHandle(" + id + "," + JSONObject.quote(body) + ")";
-        runOnUiThread(() -> {
+        activity.runOnUiThread(() -> {
             if (w != null) w.evaluateJavascript(js, null);
         });
         try {

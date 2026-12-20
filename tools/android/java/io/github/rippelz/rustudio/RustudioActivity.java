@@ -75,8 +75,8 @@ public class RustudioActivity extends NativeActivity {
     private static final int REQ_FILE_DIALOG = 41001;
     private static final int REQ_FOLDER_DIALOG = 41002;
     private static final int REQ_SAVE_DIALOG = 41003;
-    private static final int REQ_RBX_BLENDER = 41004;
     private static final String ACTION_INSTALL_STATUS = "io.github.kingkratozzz83.rustudio_blender.ACTION_INSTALL_STATUS";
+    private RbxBlenderOverlay blenderOverlay = null;
 
     private final AtomicBoolean lowMemoryFlag = new AtomicBoolean(false);
     private final AtomicBoolean inputBlurred = new AtomicBoolean(false);
@@ -726,6 +726,13 @@ public class RustudioActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (blenderOverlay != null) {
+            try {
+                blenderOverlay.dismissImmediate();
+            } catch (Throwable ignored) {
+            }
+            blenderOverlay = null;
+        }
         stopKeepAliveService();
         // winit 0.30 ignores Android's MainEvent::Destroy, so calling
         // NativeActivity's super.onDestroy() deadlocks the UI thread forever in
@@ -1869,11 +1876,41 @@ public class RustudioActivity extends NativeActivity {
 
     public void openRbxBlender() {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                return;
+            }
             try {
-                Intent intent = new Intent(this, RbxBlenderActivity.class);
-                startActivityForResult(intent, REQ_RBX_BLENDER);
-            } catch (Exception e) {
-                Log.e(TAG, "Failed to open RbxBlenderActivity", e);
+                releaseHardwareMouseCapture(false);
+                hideKeyboard();
+                RbxBlenderOverlay overlay = new RbxBlenderOverlay(this);
+                blenderOverlay = overlay;
+                overlay.show(new RbxBlenderOverlay.Callback() {
+                    @Override
+                    public void onModelExported(String absPath) {
+                        if (absPath != null && !absPath.isEmpty()) {
+                            pendingOpenPath.set(absPath);
+                            safeNativePendingOpenDirty();
+                        }
+                    }
+
+                    @Override
+                    public void onClosed() {
+                        if (blenderOverlay == overlay) {
+                            blenderOverlay = null;
+                        }
+                        applyImmersiveMode();
+                        pushWindowMetricsToNative();
+                        if (pendingOpenPath.get() != null) {
+                            safeNativePendingOpenDirty();
+                        }
+                    }
+                });
+            } catch (Throwable e) {
+                Log.e(TAG, "Failed to open RbxBlenderOverlay", e);
+                blenderOverlay = null;
                 showToast("Gagal membuka RBX Blender: " + e.getMessage());
             }
         });
@@ -2022,16 +2059,6 @@ public class RustudioActivity extends NativeActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQ_RBX_BLENDER) {
-            if (resultCode == RESULT_OK && data != null) {
-                String path = data.getStringExtra(RbxBlenderActivity.EXTRA_IMPORT_PATH);
-                if (path != null && !path.isEmpty()) {
-                    pendingOpenPath.set(path);
-                    safeNativePendingOpenDirty();
-                }
-            }
-            return;
-        }
         if (requestCode == REQ_SAVE_DIALOG) {
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {
                 finishFileDialog(null);

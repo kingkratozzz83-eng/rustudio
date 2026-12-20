@@ -713,7 +713,12 @@
 
     const posAcc = pushAccessor(scaledPos, 5126, 'VEC3', 34962, { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] });
     const norAcc = pushAccessor(mesh.normals, 5126, 'VEC3', 34962);
-    const colAcc = pushAccessor(mesh.colors, 5126, 'VEC3', 34962);
+    const linearCols = new Float32Array(mesh.colors.length);
+    for (let i = 0; i < mesh.colors.length; i++) {
+      const c = Math.max(0, Math.min(1, mesh.colors[i]));
+      linearCols[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+    const colAcc = pushAccessor(linearCols, 5126, 'VEC3', 34962);
     const idxAcc = pushAccessor(idxBuf, useU16 ? 5123 : 5125, 'SCALAR', 34963);
 
     const primitive = {

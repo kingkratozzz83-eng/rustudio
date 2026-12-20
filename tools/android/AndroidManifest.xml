@@ -81,15 +81,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name="io.github.rippelz.rustudio.RbxBlenderActivity"
-            android:label="RBX Blender"
-            android:exported="false"
-            android:screenOrientation="fullUser"
-            android:resizeableActivity="true"
-            android:configChanges="mcc|mnc|locale|touchscreen|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|colorMode"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
-
         <provider
             android:name="io.github.rippelz.rustudio.RustudioDocumentsProvider"
             android:authorities="io.github.kingkratozzz83.rustudio_blender.documents"
