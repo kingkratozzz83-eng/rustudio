@@ -1191,7 +1191,7 @@ public class RustudioActivity extends NativeActivity {
         String item;
         while ((item = imeQueue.poll()) != null) {
             if (sb.length() > 0) {
-                sb.append('^^');
+                sb.append('\u001E');
             }
             sb.append(item);
         }
