@@ -1450,6 +1450,7 @@ impl Editor {
                     self.rb(ui, "app-window", "GUI", "gui", false, a);
                     self.rb(ui, "file-code", "Script", "script", false, a);
                     self.import_button(ui, a);
+                    self.rb(ui, "cube", "RBX Blender", "open_rbx_blender", false, a);
                     divider(ui);
                     self.material_quick_button(ui, a);
                     self.color_quick_button(ui);
@@ -1477,6 +1478,7 @@ impl Editor {
                     self.rb(ui, "restore", "Reset", "pivot_reset", false, a);
                     divider(ui);
                     self.part_button(ui, a);
+                    self.rb(ui, "cube", "RBX Blender", "open_rbx_blender", false, a);
                     let fx = ["ParticleEmitter", "Beam", "Trail", "Fire", "Smoke", "Sparkles", "Highlight"];
                     self.class_menu_button(ui, "sparkles", "Effect", "effect", &fx, a);
                     divider(ui);
@@ -2007,7 +2009,7 @@ impl Editor {
                     format!("{label}: plugin is not loaded (check Manage Plugins)")
                 }
             }
-            "import_model" | "import_3d" | "gui" | "script" | "transform" | "part"
+            "import_model" | "import_3d" | "open_rbx_blender" | "gui" | "script" | "transform" | "part"
             | "panel_explorer" | "panel_properties" | "panel_output" | "panel_bytecode"
             | "experience_settings" | "avatar_settings" | "constraint_details"
             | "show_welds" | "draw_constraints_on_top" => {

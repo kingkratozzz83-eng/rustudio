@@ -146,6 +146,7 @@ impl Editor {
             "version_history" => (edit && (self.live_team_create_place().is_some()
                 || self.game.doc.cloud.as_ref().is_some_and(|o| o.place_id != 0)), None),
             "import_model" => (true, None),
+            "open_rbx_blender" => (edit, None),
             "export_obj" | "export_gltf" | "export_bundle" => (edit && sel, None),
             "import_3d" => {
                 if self.builtin_tools.plugins_enabled {
@@ -583,6 +584,16 @@ impl Editor {
                 self.cloud.refresh(client, tab);
             }
             "import_model" => self.insert_from_file(),
+            "open_rbx_blender" => {
+                #[cfg(target_os = "android")]
+                {
+                    rustudio_core::android_ffi::open_rbx_blender();
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.info("RBX Blender tersedia di versi Android APK.");
+                }
+            }
             "export_obj" => self.export_obj_selection(),
             "export_bundle" => self.export_bundle(),
             "export_gltf" => self.export_gltf_selection(),

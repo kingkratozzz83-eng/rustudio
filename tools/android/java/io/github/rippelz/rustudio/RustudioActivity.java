@@ -75,7 +75,8 @@ public class RustudioActivity extends NativeActivity {
     private static final int REQ_FILE_DIALOG = 41001;
     private static final int REQ_FOLDER_DIALOG = 41002;
     private static final int REQ_SAVE_DIALOG = 41003;
-    private static final String ACTION_INSTALL_STATUS = "io.github.rippelz.rustudio.ACTION_INSTALL_STATUS";
+    private static final int REQ_RBX_BLENDER = 41004;
+    private static final String ACTION_INSTALL_STATUS = "io.github.kingkratozzz83.rustudio_blender.ACTION_INSTALL_STATUS";
 
     private final AtomicBoolean lowMemoryFlag = new AtomicBoolean(false);
     private final AtomicBoolean inputBlurred = new AtomicBoolean(false);
@@ -1190,7 +1191,7 @@ public class RustudioActivity extends NativeActivity {
         String item;
         while ((item = imeQueue.poll()) != null) {
             if (sb.length() > 0) {
-                sb.append('\u001E');
+                sb.append('^^');
             }
             sb.append(item);
         }
@@ -1866,6 +1867,18 @@ public class RustudioActivity extends NativeActivity {
         return true;
     }
 
+    public void openRbxBlender() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(this, RbxBlenderActivity.class);
+                startActivityForResult(intent, REQ_RBX_BLENDER);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to open RbxBlenderActivity", e);
+                showToast("Gagal membuka RBX Blender: " + e.getMessage());
+            }
+        });
+    }
+
     public void openUrl(String url) {
         if (url == null || url.isEmpty()) {
             return;
@@ -2009,6 +2022,16 @@ public class RustudioActivity extends NativeActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_RBX_BLENDER) {
+            if (resultCode == RESULT_OK && data != null) {
+                String path = data.getStringExtra(RbxBlenderActivity.EXTRA_IMPORT_PATH);
+                if (path != null && !path.isEmpty()) {
+                    pendingOpenPath.set(path);
+                    safeNativePendingOpenDirty();
+                }
+            }
+            return;
+        }
         if (requestCode == REQ_SAVE_DIALOG) {
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {
                 finishFileDialog(null);

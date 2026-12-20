@@ -8424,6 +8424,19 @@ impl Editor {
                                     }
                                 }
                             });
+                            ui.add_space(6.0);
+                            let blender_btn = egui::Button::new(
+                                RichText::new("RBX Blender 3D")
+                                    .size(12.0)
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(theme::accent())
+                            .corner_radius(8.0);
+                            if ui.add_sized([194.0, 32.0], blender_btn).clicked() {
+                                pending_insert = Some("open_rbx_blender");
+                                close = true;
+                            }
                         }
                     }
                 });
@@ -8445,6 +8458,8 @@ impl Editor {
                 let parent = self.game.doc.workspace().unwrap_or_else(|| self.game.doc.dom.root_ref());
                 self.insert_class("SpawnLocation", parent);
                 self.show_mobile_toast("cube", "Inserted Spawn", ActionToastTone::Neutral);
+            } else if act == "open_rbx_blender" {
+                self.ui_action(ctx, act);
             } else {
                 self.ui_action(ctx, act);
                 let label = match act {
@@ -12681,6 +12696,13 @@ impl Editor {
                                                     close = true;
                                                 }
                                             });
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                if menu_tile(ui, inner_w, th, "cube", "RBX Blender (Model 3D)") {
+                                                    action = Some("open_rbx_blender");
+                                                    close = true;
+                                                }
+                                            });
                                         });
 
                                         ui.add_space(3.0);
@@ -13530,6 +13552,22 @@ impl Editor {
                             .unwrap_or_else(|| self.game.doc.dom.root_ref());
                             self.insert_class(cls, parent);
                             self.mobile_ui.insert_open = false;
+                        }
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        let blender_btn = egui::Button::new(
+                            RichText::new("RBX Blender (Buat Model 3D)")
+                                .size(12.5)
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(theme::accent())
+                        .corner_radius(8.0);
+                        if ui.add_sized([214.0, 34.0], blender_btn).clicked() {
+                            android_bridge::haptic(HapticKind::Click);
+                            self.mobile_ui.insert_open = false;
+                            self.ui_action(ctx, "open_rbx_blender");
                         }
                     });
             });

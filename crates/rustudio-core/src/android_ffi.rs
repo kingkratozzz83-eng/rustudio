@@ -564,6 +564,12 @@ pub fn open_url(url: &str) {
     call_void_str("openUrl", url);
 }
 
+/// Launches the bundled RBX Blender 3D model editor Activity.
+/// Exported models (`.rbxmx`, `.glb`, `.obj`) are returned via `pendingOpenPath`.
+pub fn open_rbx_blender() {
+    call_void("openRbxBlender");
+}
+
 pub fn low_memory() -> bool {
     if LOW_MEMORY.load(Ordering::Relaxed) {
         return true;

@@ -29,7 +29,7 @@ import java.util.Locale;
  * Studio content) remains private and is never exposed through this provider.
  */
 public class RustudioDocumentsProvider extends DocumentsProvider {
-    public static final String AUTHORITY = "io.github.rippelz.rustudio.documents";
+    public static final String AUTHORITY = "io.github.kingkratozzz83.rustudio_blender.documents";
     public static final String ROOT_ID = "rustudio";
     public static final String ROOT_DOCUMENT_ID = "root";
 
@@ -225,7 +225,7 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
         MatrixCursor.RowBuilder row = result.newRow();
         row.add(Root.COLUMN_ROOT_ID, ROOT_ID);
         row.add(Root.COLUMN_DOCUMENT_ID, ROOT_DOCUMENT_ID);
-        row.add(Root.COLUMN_TITLE, "Rustudio");
+        row.add(Root.COLUMN_TITLE, "Rustudio Blender");
         row.add(Root.COLUMN_SUMMARY, "Addons, Plugins, AutoSaves, Logs");
         row.add(Root.COLUMN_MIME_TYPES, "*/*");
         row.add(
@@ -249,7 +249,7 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
             MatrixCursor.RowBuilder row = result.newRow();
             row.add(Document.COLUMN_DOCUMENT_ID, ROOT_DOCUMENT_ID);
             row.add(Document.COLUMN_MIME_TYPE, Document.MIME_TYPE_DIR);
-            row.add(Document.COLUMN_DISPLAY_NAME, "Rustudio");
+            row.add(Document.COLUMN_DISPLAY_NAME, "Rustudio Blender");
             row.add(Document.COLUMN_LAST_MODIFIED, System.currentTimeMillis());
             row.add(Document.COLUMN_FLAGS, 0);
             row.add(Document.COLUMN_SIZE, 0L);

@@ -190,6 +190,19 @@ if [ -d "$ROOT/plugins" ]; then
     cp -R "$ROOT/plugins" "$STAGE/assets/resources/plugins"
 fi
 
+# 4b. Stage bundled RBX Blender web editor assets (with offline Three.js r128).
+if [ -d "$ROOT/tools/android/rbx-blender" ]; then
+    echo "==> Staging bundled RBX Blender assets"
+    mkdir -p "$STAGE/assets/rbx-blender"
+    cp -R "$ROOT/tools/android/rbx-blender/"* "$STAGE/assets/rbx-blender/"
+    if [ ! -f "$STAGE/assets/rbx-blender/three.min.js" ] && command -v curl >/dev/null 2>&1; then
+        echo "==> Fetching Three.js r128 for offline RBX Blender"
+        curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 \
+            "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" \
+            -o "$STAGE/assets/rbx-blender/three.min.js" || rm -f "$STAGE/assets/rbx-blender/three.min.js"
+    fi
+fi
+
 # 5. Compile Java sources -> DEX.
 echo "==> Compiling Android Java sources -> classes.dex"
 javac \

@@ -1620,7 +1620,12 @@ impl Editor {
     // the open place and must not go through the discard-and-replace path.
     #[cfg(any(target_os = "android", target_os = "ios", target_os = "macos", test))]
     fn open_mobile_file(&mut self, path: PathBuf) {
-        if !self.start.visible && matches!(Document::kind_for(&path), Some((DocKind::Model, _))) {
+        let is_importable = matches!(Document::kind_for(&path), Some((DocKind::Model, _)))
+            || path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(rustudio_core::asset_import::is_supported_import_ext);
+        if !self.start.visible && is_importable {
             if !self.refuse_during_play("insert a model") {
                 self.insert_model_file(path);
             }
