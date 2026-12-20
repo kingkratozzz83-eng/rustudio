@@ -47,20 +47,12 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.NetworkInterface;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Comparator;
@@ -89,7 +81,6 @@ public class RbxBlenderOverlay {
 
     private static final String ASSET_HOST = "appassets.androidplatform.net";
     private static final String ASSET_PREFIX = "rbx-blender/";
-    private static final int PORT = 8787;
     private static final int BG_COLOR = Color.parseColor("#0B1020");
 
     private final RustudioActivity activity;
@@ -103,15 +94,11 @@ public class RbxBlenderOverlay {
     private WebView floatWeb;
     private TextView floatTitle;
     private TextView floatBubble;
-    private ServerSocket ss;
-    private volatile boolean running = false;
     private volatile boolean miniMode = false;
     private volatile boolean closing = false;
     private volatile boolean cleaned = false;
     private volatile boolean pageReady = false;
     private final CountDownLatch readyLatch = new CountDownLatch(1);
-    private final AtomicInteger seq = new AtomicInteger();
-    private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> waiting = new ConcurrentHashMap<>();
     private final AtomicInteger bridgeSeq = new AtomicInteger();
     private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> bridgeWaiting = new ConcurrentHashMap<>();
 
@@ -467,7 +454,6 @@ public class RbxBlenderOverlay {
         activity.runOnUiThread(() -> {
             if (closing) return;
             closing = true;
-            stopMcp0();
             if (root != null) {
                 root.animate().cancel();
                 root.animate()
@@ -500,7 +486,6 @@ public class RbxBlenderOverlay {
             q.offer("{\"ok\":false,\"error\":\"RBX Blender overlay ditutup\"}");
         }
         bridgeWaiting.clear();
-        stopMcp0();
         if (floatWeb != null) {
             try { floatWeb.destroy(); } catch (Exception ignored) { }
             floatWeb = null;
@@ -1040,146 +1025,6 @@ public class RbxBlenderOverlay {
                 toast("Gagal membuka aplikasi: " + e.getMessage());
                 return false;
             }
-        }
-
-        @JavascriptInterface
-        public String startMcp(boolean lan) { return startMcp0(lan); }
-
-        @JavascriptInterface
-        public void stopMcp() { stopMcp0(); }
-
-        @JavascriptInterface
-        public void reply(int id, String json) {
-            LinkedBlockingQueue<String> q = waiting.get(id);
-            if (q != null) q.offer(json == null ? "" : json);
-        }
-    }
-
-    /* ---------- server MCP (HTTP, JSON-RPC) ---------- */
-    private String ip() {
-        try {
-            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                for (InetAddress a : Collections.list(n.getInetAddresses())) {
-                    if (a instanceof Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress())
-                        return a.getHostAddress();
-                }
-            }
-        } catch (Exception ignored) { }
-        return "127.0.0.1";
-    }
-
-    private synchronized String startMcp0(boolean lan) {
-        if (running) return "ok|" + (lan ? ip() : "127.0.0.1");
-        try {
-            ServerSocket s = new ServerSocket();
-            s.setReuseAddress(true);
-            s.bind(new InetSocketAddress(InetAddress.getByName(lan ? "0.0.0.0" : "127.0.0.1"), PORT));
-            ss = s;
-            running = true;
-            activity.runOnUiThread(() -> {
-                if (dialog != null && dialog.getWindow() != null) {
-                    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                }
-            });
-            new Thread(() -> {
-                while (running) {
-                    try {
-                        final Socket c = ss.accept();
-                        new Thread(() -> handle(c)).start();
-                    } catch (Exception e) { break; }
-                }
-            }).start();
-            return "ok|" + (lan ? ip() : "127.0.0.1");
-        } catch (Exception e) {
-            return "err|" + e.getMessage();
-        }
-    }
-
-    private synchronized void stopMcp0() {
-        if (!running) return;
-        running = false;
-        try { ss.close(); } catch (Exception ignored) { }
-        activity.runOnUiThread(() -> {
-            if (dialog != null && dialog.getWindow() != null) {
-                dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            }
-        });
-    }
-
-    private String readLine(InputStream in) throws Exception {
-        ByteArrayOutputStream o = new ByteArrayOutputStream();
-        int c;
-        while ((c = in.read()) != -1) {
-            if (c == '\n') break;
-            if (c != '\r') o.write(c);
-        }
-        if (c == -1 && o.size() == 0) return null;
-        return o.toString("UTF-8");
-    }
-
-    private void send(OutputStream out, int code, String body, String type) throws Exception {
-        byte[] b = body.getBytes(StandardCharsets.UTF_8);
-        String h = "HTTP/1.1 " + code + " X\r\nContent-Type: " + type + "\r\nContent-Length: " + b.length
-                + "\r\nConnection: close\r\n\r\n";
-        out.write(h.getBytes(StandardCharsets.UTF_8));
-        out.write(b);
-        out.flush();
-    }
-
-    private void handle(Socket c) {
-        try {
-            c.setSoTimeout(65000);
-            InputStream in = new BufferedInputStream(c.getInputStream());
-            OutputStream out = c.getOutputStream();
-            String line = readLine(in);
-            if (line == null) return;
-            String[] rl = line.split(" ");
-            String method = rl[0];
-            String path = rl.length > 1 ? rl[1] : "/";
-            int len = 0;
-            String h;
-            while ((h = readLine(in)) != null && !h.isEmpty()) {
-                if (h.toLowerCase(Locale.ROOT).startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
-            }
-            byte[] body = new byte[len];
-            int off = 0;
-            while (off < len) {
-                int n = in.read(body, off, len - off);
-                if (n < 0) break;
-                off += n;
-            }
-            if (method.equals("POST") && path.startsWith("/mcp")) {
-                String json = call(new String(body, StandardCharsets.UTF_8));
-                if (json == null || json.isEmpty()) send(out, 202, "", "text/plain");
-                else send(out, 200, json, "application/json");
-            } else if (method.equals("DELETE")) {
-                send(out, 200, "", "text/plain");
-            } else {
-                send(out, 405, "", "text/plain");
-            }
-        } catch (Exception ignored) {
-        } finally {
-            try { c.close(); } catch (Exception ignored) { }
-        }
-    }
-
-    private String call(String body) {
-        final int id = seq.incrementAndGet();
-        LinkedBlockingQueue<String> q = new LinkedBlockingQueue<>();
-        waiting.put(id, q);
-        final String js = "mcpHandle(" + id + "," + JSONObject.quote(body) + ")";
-        activity.runOnUiThread(() -> {
-            if (w != null) w.evaluateJavascript(js, null);
-        });
-        try {
-            String r = q.poll(60, TimeUnit.SECONDS);
-            return r == null
-                    ? "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"timeout\"}}"
-                    : r;
-        } catch (Exception e) {
-            return "";
-        } finally {
-            waiting.remove(id);
         }
     }
 }

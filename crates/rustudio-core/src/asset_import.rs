@@ -472,6 +472,26 @@ fn import_roblox_mesh_dom(stem: &str, bytes: &[u8]) -> Result<WeakDom, String> {
 /// Roblox standard conversion: 1 stud = 0.28 m (matches `GltfExporter`).
 const GLTF_STUDS_PER_METER: f32 = 1.0 / 0.28;
 
+fn parse_roblox_material(name: &str) -> Option<u32> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "plastic" => Some(256),
+        "smoothplastic" => Some(272),
+        "neon" => Some(288),
+        "wood" => Some(512),
+        "concrete" => Some(816),
+        "brick" => Some(848),
+        "foil" => Some(1056),
+        "diamondplate" => Some(1072),
+        "metal" => Some(1088),
+        "grass" => Some(1280),
+        "fabric" => Some(1312),
+        "ice" => Some(1536),
+        "glass" => Some(1568),
+        "forcefield" => Some(1584),
+        _ => None,
+    }
+}
+
 fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<WeakDom, String> {
     let (json, bin_chunk): (serde_json::Value, Option<&[u8]>) = if bytes.starts_with(b"glTF") {
         parse_glb(bytes)?
@@ -620,6 +640,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
         geom: fbx::Geometry,
         vcols: Vec<[u8; 4]>,
         color: [f32; 3],
+        material: Option<u32>,
         alpha: f32,
         alpha_mode: u32,
         base_tex: Option<String>,
@@ -742,6 +763,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                             continue;
                         }
                         let mut color = [1.0f32; 3];
+                        let mut material: Option<u32> = None;
                         let mut alpha = 1.0f32;
                         let mut alpha_mode = 0u32;
                         let mut base_tex = None;
@@ -807,6 +829,17 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                                     Some("BLEND") | Some("MASK") => 1,
                                     _ => 0,
                                 };
+                                material = mat
+                                    .get("extras")
+                                    .and_then(|e| e.get("robloxMaterial"))
+                                    .and_then(|v| v.as_str())
+                                    .and_then(parse_roblox_material);
+                                if material.is_none()
+                                    && emissive_tex.is_none()
+                                    && emissive_factor.iter().any(|&c| c > 0.25)
+                                {
+                                    material = Some(288);
+                                }
                             }
                         }
                         let prim_name = if prims.len() == 1 {
@@ -819,6 +852,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                             geom: fbx::Geometry { positions, normals, uvs },
                             vcols,
                             color,
+                            material,
                             // glTF 2.0 OPAQUE (also the default) ignores
                             // baseColorFactor.a, even when it is zero.
                             alpha: if alpha_mode == 0 { 1.0 } else { alpha },
@@ -874,10 +908,11 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
             || p.emissive_tex.is_some()
             || (p.base_tex.is_some() && p.alpha_mode != 0);
         let direct_tex = (!needs_sa).then_some(p.base_tex.as_deref()).flatten();
-        let part_ref = dom.insert(
-            container,
-            mesh_part_builder(&p.name, &mesh_uri, direct_tex, centre, size, p.color, 1.0 - p.alpha),
-        );
+        let mut builder = mesh_part_builder(&p.name, &mesh_uri, direct_tex, centre, size, p.color, 1.0 - p.alpha);
+        if let Some(mat_id) = p.material {
+            builder = builder.with_property("Material", Variant::Enum(Enum::from_u32(mat_id)));
+        }
+        let part_ref = dom.insert(container, builder);
         if needs_sa {
             let mut sa = InstanceBuilder::new("SurfaceAppearance")
                 .with_name("SurfaceAppearance")
