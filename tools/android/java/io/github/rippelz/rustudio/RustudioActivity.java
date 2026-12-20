@@ -1874,12 +1874,37 @@ public class RustudioActivity extends NativeActivity {
         return true;
     }
 
+    private RbxBlenderOverlay.Callback makeBlenderCallback(final RbxBlenderOverlay overlay) {
+        return new RbxBlenderOverlay.Callback() {
+            @Override
+            public void onModelExported(String absPath) {
+                if (absPath != null && !absPath.isEmpty()) {
+                    pendingOpenPath.set(absPath);
+                    safeNativePendingOpenDirty();
+                }
+            }
+
+            @Override
+            public void onClosed() {
+                if (blenderOverlay == overlay) {
+                    blenderOverlay = null;
+                }
+                applyImmersiveMode();
+                pushWindowMetricsToNative();
+                if (pendingOpenPath.get() != null) {
+                    safeNativePendingOpenDirty();
+                }
+            }
+        };
+    }
+
     public void openRbxBlender() {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
             if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                blenderOverlay.setMiniMode(false);
                 return;
             }
             try {
@@ -1887,31 +1912,93 @@ public class RustudioActivity extends NativeActivity {
                 hideKeyboard();
                 RbxBlenderOverlay overlay = new RbxBlenderOverlay(this);
                 blenderOverlay = overlay;
-                overlay.show(new RbxBlenderOverlay.Callback() {
-                    @Override
-                    public void onModelExported(String absPath) {
-                        if (absPath != null && !absPath.isEmpty()) {
-                            pendingOpenPath.set(absPath);
-                            safeNativePendingOpenDirty();
-                        }
-                    }
-
-                    @Override
-                    public void onClosed() {
-                        if (blenderOverlay == overlay) {
-                            blenderOverlay = null;
-                        }
-                        applyImmersiveMode();
-                        pushWindowMetricsToNative();
-                        if (pendingOpenPath.get() != null) {
-                            safeNativePendingOpenDirty();
-                        }
-                    }
-                });
+                overlay.show(makeBlenderCallback(overlay), false);
             } catch (Throwable e) {
                 Log.e(TAG, "Failed to open RbxBlenderOverlay", e);
                 blenderOverlay = null;
                 showToast("Gagal membuka RBX Blender: " + e.getMessage());
+            }
+        });
+    }
+
+    private RbxBlenderOverlay ensureBlenderOverlayForMcp() {
+        RbxBlenderOverlay existing = blenderOverlay;
+        if (existing != null && existing.isShowing()) {
+            return existing;
+        }
+        final RbxBlenderOverlay[] holder = new RbxBlenderOverlay[1];
+        CountDownLatch shown = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                RbxBlenderOverlay cur = blenderOverlay;
+                if (cur != null && cur.isShowing()) {
+                    holder[0] = cur;
+                    return;
+                }
+                RbxBlenderOverlay overlay = new RbxBlenderOverlay(this);
+                blenderOverlay = overlay;
+                overlay.show(makeBlenderCallback(overlay), true);
+                holder[0] = overlay;
+            } catch (Throwable e) {
+                Log.e(TAG, "Failed to open mini RbxBlenderOverlay", e);
+                blenderOverlay = null;
+            } finally {
+                shown.countDown();
+            }
+        });
+        try {
+            shown.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return holder[0];
+    }
+
+    public String blenderMcpCall(String reqJson) {
+        RbxBlenderOverlay overlay = ensureBlenderOverlayForMcp();
+        if (overlay == null) {
+            return "{\"ok\":false,\"error\":\"Gagal membuka RBX Blender overlay\"}";
+        }
+        if (!overlay.awaitReady(15000)) {
+            return "{\"ok\":false,\"error\":\"RBX Blender WebView belum siap (timeout)\"}";
+        }
+        String res = overlay.execBridgeJson(reqJson, 65);
+        try {
+            org.json.JSONObject req = new org.json.JSONObject(reqJson == null ? "{}" : reqJson);
+            if ("export_map".equals(req.optString("op")) && req.optBoolean("close_overlay", true)) {
+                org.json.JSONObject out = new org.json.JSONObject(res == null ? "{}" : res);
+                if (out.optBoolean("ok", false)) {
+                    overlay.closeAnimated(null);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return res;
+    }
+
+    public void blenderOverlayControl(String mode) {
+        final String m = mode == null ? "close" : mode.trim().toLowerCase(java.util.Locale.ROOT);
+        runOnUiThread(() -> {
+            if ("close".equals(m)) {
+                if (blenderOverlay != null) {
+                    blenderOverlay.closeAnimated(null);
+                }
+            } else if ("full".equals(m)) {
+                if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                    blenderOverlay.setMiniMode(false);
+                } else {
+                    openRbxBlender();
+                }
+            } else if ("mini".equals(m)) {
+                if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                    blenderOverlay.setMiniMode(true);
+                } else if (!isFinishing() && !isDestroyed()) {
+                    RbxBlenderOverlay overlay = new RbxBlenderOverlay(this);
+                    blenderOverlay = overlay;
+                    overlay.show(makeBlenderCallback(overlay), true);
+                }
             }
         });
     }

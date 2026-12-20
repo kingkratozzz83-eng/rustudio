@@ -197,6 +197,22 @@ pub static TOOLS: &[ToolDef] = &[
     tool!("insert_model", Edit, true, true,
         "Inserts the instances of a .rbxm / .rbxmx file under `parent` (default Workspace).",
         r#"{"file": {"type": "string", "description": "Absolute path"}, "parent": PATH}"#, ["file"]),
+    tool!("blender_run", Edit, true, false,
+        "Runs RBX Blender 3D modeling actions in the bundled Android editor (auto-opens a compact draggable AI preview overlay). Pass `action`+`args` or batch `steps` (`[{action,args}]`). Use `action: \"list_tools\"` to discover all 37 modeling/sculpt/rig actions. Supports `screenshot` and `multi_angle_screenshot` (returns image).",
+        r#"{"action": {"type": "string", "description": "RBX Blender action or \"list_tools\""},
+            "args": {"type": "object", "description": "Arguments for action"},
+            "steps": {"type": "array", "description": "Batch steps to run in one call", "items": {"type": "object", "properties": {"action": {"type": "string"}, "args": {"type": "object"}}, "required": ["action"]}},
+            "status": {"type": "string", "description": "Short label shown on the mini AI overlay"}}"#, []),
+    tool!("blender_send_to_map", Edit, true, true,
+        "Exports the active RBX Blender model (auto: .rbxmx for Part mode, .glb with vertex colors/COLOR_0 for Sculpt/Rig mode) and imports it directly into the open map under `parent` (default Workspace). Returns the inserted instance path(s) so you can move, script, or playtest immediately.",
+        r#"{"format": {"enum": ["auto", "rbxmx", "glb", "obj"]},
+            "name": {"type": "string", "description": "Model name in Explorer"},
+            "parent": PATH,
+            "position": VEC3,
+            "close_overlay": {"type": "boolean", "description": "Close overlay after export (default true)"}}"#, []),
+    tool!("blender_close", Edit, true, false,
+        "Closes the RBX Blender overlay or switches between \"mini\" floating AI preview and \"full\" editor.",
+        r#"{"mode": {"enum": ["close", "mini", "full"], "description": "Default \"close\""}}"#, []),
     tool!("apply_project", Edit, true, true,
         "Pushes a Rojo / Argon project into the open place: reads the project file (or the folder's default.project.json), compares every instance it maps with the place, and creates what's missing, sets what differs (script Source included) and, with delete_extra, deletes what the project's folders no longer have. dry_run (the default) only reports the plan. Applied as one undo step; on a live Team Create place script changes sync automatically in Live Scripting mode or become drafts to commit when Collaborative Editing is enabled.",
         r#"{"project": {"type": "string", "description": "A *.project.json or a folder with one"}, "dry_run": {"type": "boolean", "description": "Default true"}, "delete_extra": {"type": "boolean", "description": "Delete place instances under mapped folders that the project doesn't have (default false)"}}"#, ["project"]),
@@ -333,6 +349,9 @@ pub fn available_on_target(name: &str) -> bool {
                 | "file_sync_apply"
                 | "file_sync_detach"
                 | "insert_model"
+                | "blender_run"
+                | "blender_send_to_map"
+                | "blender_close"
                 | "apply_project"
                 | "load_plugin"
                 | "reload_plugin"

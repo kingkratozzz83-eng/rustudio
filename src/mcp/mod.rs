@@ -287,6 +287,17 @@ pub(crate) enum Op {
     /// Generic background JSON operation (Roblox Badges API, etc.).
     #[cfg(not(target_arch = "wasm32"))]
     BgJson { rx: Receiver<Result<J, String>>, label: &'static str },
+    /// RBX Blender WebView MCP action running on a background thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    BlenderRun { rx: Receiver<ToolResult> },
+    /// RBX Blender export + local asset import running on a background thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    BlenderImport {
+        rx: Receiver<Result<(rbx_dom_weak::WeakDom, String, String), String>>,
+        parent: rbx_dom_weak::types::Ref,
+        position: Option<[f32; 3]>,
+        name: Option<String>,
+    },
     /// Live MicroProfiler + optional Script Profiler recording.
     Profile {
         started: Instant,

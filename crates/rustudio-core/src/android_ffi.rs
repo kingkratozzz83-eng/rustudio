@@ -570,6 +570,19 @@ pub fn open_rbx_blender() {
     call_void("openRbxBlender");
 }
 
+/// Executes a JSON command against the bundled RBX Blender WebView (auto-opening
+/// the compact mini AI progress overlay if needed) and returns its JSON response.
+/// Must be called from a background worker thread (blocks until JS replies).
+pub fn blender_mcp_call(req_json: &str) -> Result<String, String> {
+    call_string_with_string("blenderMcpCall", req_json)
+        .ok_or_else(|| "RBX Blender MCP bridge unavailable".to_string())
+}
+
+/// Controls the RBX Blender overlay mode (`"close"`, `"mini"`, or `"full"`).
+pub fn blender_overlay_control(mode: &str) {
+    call_void_str("blenderOverlayControl", mode);
+}
+
 pub fn low_memory() -> bool {
     if LOW_MEMORY.load(Ordering::Relaxed) {
         return true;

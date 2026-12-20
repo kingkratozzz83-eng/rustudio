@@ -615,6 +615,8 @@ body.theme-mc .ccol-sw,body.theme-mc .ccol-prev{border-radius:4px}
 #sendFmtBtn{padding:0 7px;min-width:26px}
 #sendRustudioMenu{right:8px;left:auto;min-width:230px}
 #backRustudioBtn{color:#fca5a5}
+body.ai-mini #top,body.ai-mini #bar,body.ai-mini #sheet,body.ai-mini #ssheet,body.ai-mini #rsheet,body.ai-mini #outPanel,body.ai-mini #mainMenuOverlay,body.ai-mini #onboardingOverlay,body.ai-mini .menu{display:none!important}
+body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
 </style></head><body>
 <canvas id="c"></canvas>
 
@@ -2928,9 +2930,9 @@ function lua(){
   L.push('m.Parent=workspace','game:GetService("Selection"):Set({m})');return L.join('\n');
 }
 const escXml=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
-function rbxmx(){
+function rbxmx(nameOverride){
   let i=0;
-  const modelName=(currentProjectName||'RBXBlenderModel').trim()||'RBXBlenderModel';
+  const modelName=(nameOverride||currentProjectName||'RBXBlenderModel').trim()||'RBXBlenderModel';
   const items=parts.map(p=>{
     const m=meshes.get(p.id),e=new THREE.Matrix4().makeRotationFromEuler(m.rotation).elements,u=(0xFF000000+parseInt(p.color.slice(1),16))>>>0;
     return `<Item class="${cls(p)}" referent="RBX${++i}"><Properties><string name="Name">${escXml(p.name)}</string>${p.shape==='Wedge'?'':`<token name="shape">${{Ball:0,Block:1,Cylinder:2}[p.shape]}</token>`}`+
@@ -3647,7 +3649,97 @@ if(window.I18N)window.I18N.applyLang(window.I18N.getLang());
   applyTheme(th,false);
   if(acc)applyAccentColor(acc,true);
   if(sky)applyThemeSkyColor();else applyLighting(null,'studio');
-  if(done){closeOnboarding();openMainMenu()}else{openOnboarding(null)}
+  const startMini=new URLSearchParams(location.search).get('mini')==='1';
+  if(startMini){document.body.classList.add('ai-mini');hasEnteredEditor=true;closeOnboarding();closeMainMenu();}
+  else if(done){closeOnboarding();openMainMenu()}else{openOnboarding(null)}
 })();
 syncModelAnimUI();syncClothUI();syncBoneDropdown();syncClipDropdown();updatePreflightUI();connect();ui();paint();
+window.setRustudioMiniMode=function(on){
+  document.body.classList.toggle('ai-mini',!!on);
+  if(on){hasEnteredEditor=true;closeOnboarding();closeMainMenu();hideMenus();}
+  setTimeout(()=>{resize();if(hasWorkspaceContent())fitCamera();render();},40);
+};
+window.rustudioMcpBridge=async function(cid,rawJson){
+  const setMiniSt=msg=>{try{if(window.Android&&typeof Android.setMiniStatus==='function')Android.setMiniStatus(String(msg||'AI Modeling…'));}catch{}};
+  const reply=obj=>{try{if(window.Android&&typeof Android.replyBridge==='function')Android.replyBridge(cid,JSON.stringify(obj));}catch{}};
+  let out;
+  try{
+    const req=JSON.parse(rawJson||'{}');
+    if(req.op==='run'){
+      hasEnteredEditor=true;closeOnboarding();closeMainMenu();
+      if(req.action==='list_tools'){
+        const list=TOOLS.map(t=>({name:t.name,desc:t.description,req:(t.inputSchema&&t.inputSchema.required)||[],params:Object.keys((t.inputSchema&&t.inputSchema.properties)||{})}));
+        out={ok:true,content:[{type:'text',text:JSON.stringify(list)}]};
+      }else{
+        const steps=(Array.isArray(req.steps)&&req.steps.length)?req.steps:[{action:req.action,args:req.args||{}}];
+        const geoOps=new Set(['sculpt_from_sdf','sculpt_stroke','paint_mesh','smooth_mesh','decimate_mesh','remesh_scene_to_sculpt','add_part','add_parts','set_scene','transform_mesh']);
+        let changedGeo=false;
+        const images=[];
+        const stepResults=[];
+        for(let idx=0;idx<steps.length;idx++){
+          const st=steps[idx]||{};
+          const act=st.action;
+          const fn=H[act];
+          if(!fn)throw new Error('Aksi RBX Blender tidak dikenal: '+act);
+          const lbl=req.status||(steps.length>1?`AI ${idx+1}/${steps.length}: ${act}`:`AI: ${act}`);
+          setMiniSt(lbl);
+          if(typeof showHud==='function')showHud(lbl,1600);
+          const r=await fn(st.args||{});
+          if(geoOps.has(act))changedGeo=true;
+          if(r&&r.__img){images.push({type:'image',data:r.__img,mimeType:'image/jpeg'});}
+          else{stepResults.push({action:act,result:r});}
+          if(typeof addOutput==='function')addOutput('MCP OK: '+act,'ok');
+        }
+        if(changedGeo){fitCamera();render();}
+        paint();
+        const content=[];
+        if(stepResults.length){
+          const payload=steps.length===1?stepResults[0].result:{steps:stepResults};
+          content.push({type:'text',text:typeof payload==='string'?payload:JSON.stringify(payload)});
+        }
+        images.forEach(im=>content.push(im));
+        if(!content.length)content.push({type:'text',text:'{"ok":true}'});
+        setMiniSt('AI: selesai ('+steps.length+')');
+        out={ok:true,content};
+      }
+    }else if(req.op==='export_map'){
+      setMiniSt('AI: kirim ke map…');
+      let fmt=(req.format||'auto').toLowerCase();
+      if(fmt==='auto'){
+        if(((workMode==='sculpt'||workMode==='rig')&&hasSculptContent())||(!hasPartsContent()&&hasSculptContent()))fmt='glb';
+        else if(hasPartsContent())fmt='rbxmx';
+        else throw new Error('Belum ada Part atau Sculpt Mesh di RBX Blender.');
+      }
+      const rawName=(req.name||currentProjectName||'RBXBlenderModel').trim()||'RBXBlenderModel';
+      const stem=rawName.replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^_+|_+$/g,'')||'RBXBlenderModel';
+      let exportedPath='';
+      if(fmt==='rbxmx'){
+        if(!hasPartsContent())throw new Error('Belum ada Part di Part Mode untuk .rbxmx.');
+        exportedPath=Android.writeTempExportText(stem+'.rbxmx',rbxmx(rawName));
+      }else if(fmt==='glb'){
+        if(!hasSculptContent())throw new Error('Belum ada Sculpt Mesh untuk .glb.');
+        const bytes=window.RigEngine.exportRiggedGLB(sculptMeshData,activeRig,activeSkin,animClips,{roblox_scale:exportRobloxScale,include_rig:true,include_animations:true,name:rawName});
+        exportedPath=Android.writeTempExportBase64(stem+'.glb',window.SculptEngine.bytesToBase64(bytes));
+      }else if(fmt==='obj'){
+        if(!hasSculptContent())throw new Error('Belum ada Sculpt Mesh untuk .obj.');
+        const unit=($('#objUnitSel')&&$('#objUnitSel').value)||'studs';
+        exportedPath=Android.writeTempExportText(stem+'.obj',window.RigEngine.exportScaledOBJ(sculptMeshData,{unit,name:rawName}));
+      }else{
+        throw new Error('Format tidak didukung: '+fmt);
+      }
+      if(!exportedPath)throw new Error('Gagal menulis file ekspor sementara.');
+      setMiniSt('AI: masuk ke map ✓');
+      out={ok:true,path:exportedPath,format:fmt,name:rawName};
+    }else{
+      throw new Error('Operasi bridge tidak dikenal: '+req.op);
+    }
+  }catch(e){
+    const msg=e&&e.message?e.message:String(e);
+    setMiniSt('AI Error');
+    out={ok:false,error:msg};
+  }finally{
+    reply(out||{ok:false,error:'empty bridge response'});
+  }
+};
+if(window.Android&&typeof Android.onBlenderReady==='function'){Android.onBlenderReady();}
 </script></body></html>

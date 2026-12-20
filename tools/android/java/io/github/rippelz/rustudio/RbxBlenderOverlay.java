@@ -18,6 +18,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -70,14 +71,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * In-Activity fullscreen overlay hosting RBX Blender inside RustudioActivity.
- * Keeping everything inside RustudioActivity prevents onStop()/onDestroy() from
- * tearing down the Vulkan/GLES surface or resetting the open map.
+ * In-Activity overlay hosting RBX Blender inside RustudioActivity.
+ * Supports Fullscreen editing mode and a compact draggable Mini AI Progress
+ * floating window so the open map stays live and interactive underneath.
  */
 public class RbxBlenderOverlay {
     public interface Callback {
@@ -94,6 +96,8 @@ public class RbxBlenderOverlay {
     private Callback callback;
     private Dialog dialog;
     private FrameLayout root;
+    private LinearLayout miniBar;
+    private TextView miniStatusTv;
     private WebView w;
     private FrameLayout floatWin;
     private WebView floatWeb;
@@ -101,10 +105,15 @@ public class RbxBlenderOverlay {
     private TextView floatBubble;
     private ServerSocket ss;
     private volatile boolean running = false;
+    private volatile boolean miniMode = false;
     private volatile boolean closing = false;
     private volatile boolean cleaned = false;
+    private volatile boolean pageReady = false;
+    private final CountDownLatch readyLatch = new CountDownLatch(1);
     private final AtomicInteger seq = new AtomicInteger();
     private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> waiting = new ConcurrentHashMap<>();
+    private final AtomicInteger bridgeSeq = new AtomicInteger();
+    private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> bridgeWaiting = new ConcurrentHashMap<>();
 
     public RbxBlenderOverlay(RustudioActivity activity) {
         this.activity = activity;
@@ -112,6 +121,19 @@ public class RbxBlenderOverlay {
 
     public boolean isShowing() {
         return dialog != null && dialog.isShowing() && !closing;
+    }
+
+    public boolean isMiniMode() {
+        return miniMode;
+    }
+
+    public boolean awaitReady(long timeoutMs) {
+        if (pageReady) return true;
+        try {
+            return readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            return false;
+        }
     }
 
     private void toast(String m) {
@@ -194,13 +216,22 @@ public class RbxBlenderOverlay {
     }
 
     public void show(Callback cb) {
+        show(cb, false);
+    }
+
+    public void show(Callback cb, boolean startMini) {
         this.callback = cb;
+        this.miniMode = startMini;
         this.closing = false;
         this.cleaned = false;
 
         dialog = new Dialog(activity, android.R.style.Theme_NoTitleBar_Fullscreen) {
             @Override
             public void onBackPressed() {
+                if (miniMode) {
+                    closeAnimated(null);
+                    return;
+                }
                 if (floatWin != null && floatWin.getVisibility() == View.VISIBLE) {
                     if (floatWeb != null && floatWeb.canGoBack()) {
                         floatWeb.goBack();
@@ -215,7 +246,7 @@ public class RbxBlenderOverlay {
             @Override
             public void onWindowFocusChanged(boolean hasFocus) {
                 super.onWindowFocusChanged(hasFocus);
-                if (hasFocus) {
+                if (hasFocus && !miniMode) {
                     applyFullscreen(getWindow());
                 }
             }
@@ -228,21 +259,79 @@ public class RbxBlenderOverlay {
         if (win != null) {
             win.setWindowAnimations(0);
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            win.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            applyFullscreen(win);
         }
 
         root = new FrameLayout(activity);
-        root.setBackgroundColor(BG_COLOR);
+        LinearLayout contentCol = new LinearLayout(activity);
+        contentCol.setOrientation(LinearLayout.VERTICAL);
+        root.addView(contentCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Compact draggable header for Mini AI Progress mode
+        miniBar = new LinearLayout(activity);
+        miniBar.setOrientation(LinearLayout.HORIZONTAL);
+        miniBar.setGravity(Gravity.CENTER_VERTICAL);
+        miniBar.setPadding(dp(8), dp(4), dp(6), dp(4));
+        miniBar.setBackgroundColor(Color.parseColor("#141B2D"));
+
+        View dot = new View(activity);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.parseColor("#34D399"));
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dlp.rightMargin = dp(6);
+        miniBar.addView(dot, dlp);
+
+        miniStatusTv = new TextView(activity);
+        miniStatusTv.setText("AI Modeling…");
+        miniStatusTv.setTextColor(Color.parseColor("#ECFDF5"));
+        miniStatusTv.setTextSize(11);
+        miniStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
+        miniStatusTv.setSingleLine(true);
+        miniStatusTv.setEllipsize(TextUtils.TruncateAt.END);
+        miniBar.addView(miniStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        miniBar.addView(makeWinBtn("⤢", Color.argb(110, 56, 189, 248), v -> setMiniMode(false)));
+        miniBar.addView(makeWinBtn("✕", Color.argb(155, 239, 68, 68), v -> closeAnimated(null)));
+
+        miniBar.setOnTouchListener(new View.OnTouchListener() {
+            float sx, sy;
+            int ox, oy;
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                if (!miniMode || dialog == null || dialog.getWindow() == null) return false;
+                Window wnd = dialog.getWindow();
+                WindowManager.LayoutParams lp = wnd.getAttributes();
+                DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        sx = e.getRawX();
+                        sy = e.getRawY();
+                        ox = lp.x;
+                        oy = lp.y;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int nx = ox + Math.round(e.getRawX() - sx);
+                        int ny = oy + Math.round(e.getRawY() - sy);
+                        int maxX = Math.max(0, dm.widthPixels - lp.width);
+                        int maxY = Math.max(0, dm.heightPixels - lp.height);
+                        lp.x = Math.max(0, Math.min(maxX, nx));
+                        lp.y = Math.max(0, Math.min(maxY, ny));
+                        wnd.setAttributes(lp);
+                        return true;
+                }
+                return false;
+            }
+        });
+        contentCol.addView(miniBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
 
         w = new WebView(activity);
         w.setBackgroundColor(BG_COLOR);
         w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        root.addView(w, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        contentCol.addView(w, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
@@ -264,20 +353,114 @@ public class RbxBlenderOverlay {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dialog.setOnDismissListener(d -> cleanupResources(false));
 
+        applyWindowMode(startMini);
+
         root.setAlpha(0f);
-        root.setTranslationY(dp(20));
+        root.setTranslationY(dp(startMini ? -12 : 20));
         dialog.show();
-        if (win != null) {
-            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            applyFullscreen(win);
-        }
-        w.loadUrl("https://" + ASSET_HOST + "/index.html");
+        applyWindowMode(startMini);
+        String url = "https://" + ASSET_HOST + "/index.html" + (startMini ? "?mini=1" : "");
+        w.loadUrl(url);
         root.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(220)
+                .setDuration(200)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
+    }
+
+    private void applyWindowMode(boolean mini) {
+        if (dialog == null || dialog.getWindow() == null || root == null) return;
+        Window win = dialog.getWindow();
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        WindowManager.LayoutParams lp = win.getAttributes();
+        if (mini) {
+            if (miniBar != null) miniBar.setVisibility(View.VISIBLE);
+            GradientDrawable shellBg = new GradientDrawable();
+            shellBg.setColor(Color.parseColor("#141B2D"));
+            shellBg.setCornerRadius(dp(14));
+            shellBg.setStroke(Math.max(1, dp(1)), Color.argb(190, 52, 211, 153));
+            root.setBackground(shellBg);
+            root.setClipToOutline(true);
+            root.setElevation(dp(12));
+
+            int miniW = Math.min(dp(270), Math.max(dp(200), (int) (dm.widthPixels * 0.44f)));
+            int miniH = Math.min(dp(200), Math.max(dp(150), (int) (dm.heightPixels * 0.38f)));
+            lp.width = miniW;
+            lp.height = miniH;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = Math.max(dp(8), dm.widthPixels - miniW - dp(10));
+            lp.y = dp(48);
+            lp.dimAmount = 0f;
+            lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+            win.setAttributes(lp);
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        } else {
+            if (miniBar != null) miniBar.setVisibility(View.GONE);
+            root.setBackgroundColor(BG_COLOR);
+            root.setClipToOutline(false);
+            root.setElevation(0f);
+
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.gravity = Gravity.FILL;
+            lp.x = 0;
+            lp.y = 0;
+            lp.dimAmount = 0f;
+            lp.flags = WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+            win.setAttributes(lp);
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            applyFullscreen(win);
+        }
+    }
+
+    public void setMiniMode(boolean mini) {
+        activity.runOnUiThread(() -> {
+            if (dialog == null || !dialog.isShowing() || closing) return;
+            miniMode = mini;
+            applyWindowMode(mini);
+            if (w != null) {
+                w.evaluateJavascript("if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + mini + ");", null);
+            }
+        });
+    }
+
+    public void setMiniStatus(String text) {
+        activity.runOnUiThread(() -> {
+            if (miniStatusTv != null) {
+                miniStatusTv.setText(text == null || text.isEmpty() ? "AI Modeling…" : text);
+            }
+        });
+    }
+
+    public String execBridgeJson(String reqJson, long timeoutSec) {
+        if (closing || cleaned || w == null) {
+            return "{\"ok\":false,\"error\":\"RBX Blender overlay tidak aktif\"}";
+        }
+        final int id = bridgeSeq.incrementAndGet();
+        LinkedBlockingQueue<String> q = new LinkedBlockingQueue<>();
+        bridgeWaiting.put(id, q);
+        final String js = "if(window.rustudioMcpBridge){window.rustudioMcpBridge(" + id + "," + JSONObject.quote(reqJson) + ");}"
+                + "else if(window.Android&&Android.replyBridge){Android.replyBridge(" + id + ",'{\"ok\":false,\"error\":\"bridge JS belum siap\"}');}";
+        activity.runOnUiThread(() -> {
+            if (w != null && !closing && !cleaned) {
+                w.evaluateJavascript(js, null);
+            } else {
+                q.offer("{\"ok\":false,\"error\":\"RBX Blender overlay ditutup\"}");
+            }
+        });
+        try {
+            String r = q.poll(timeoutSec, TimeUnit.SECONDS);
+            return r == null ? "{\"ok\":false,\"error\":\"Timeout menunggu RBX Blender\"}" : r;
+        } catch (InterruptedException e) {
+            return "{\"ok\":false,\"error\":\"Bridge interrupted\"}";
+        } finally {
+            bridgeWaiting.remove(id);
+        }
     }
 
     public void closeAnimated(Runnable afterClose) {
@@ -289,7 +472,7 @@ public class RbxBlenderOverlay {
                 root.animate().cancel();
                 root.animate()
                         .alpha(0f)
-                        .translationY(dp(16))
+                        .translationY(dp(miniMode ? -10 : 16))
                         .setDuration(160)
                         .setInterpolator(new AccelerateInterpolator())
                         .withEndAction(() -> {
@@ -312,6 +495,11 @@ public class RbxBlenderOverlay {
     private void cleanupResources(boolean dismissDialog) {
         if (cleaned) return;
         cleaned = true;
+        readyLatch.countDown();
+        for (LinkedBlockingQueue<String> q : bridgeWaiting.values()) {
+            q.offer("{\"ok\":false,\"error\":\"RBX Blender overlay ditutup\"}");
+        }
+        bridgeWaiting.clear();
         stopMcp0();
         if (floatWeb != null) {
             try { floatWeb.destroy(); } catch (Exception ignored) { }
@@ -359,18 +547,22 @@ public class RbxBlenderOverlay {
         return stem + "_" + System.currentTimeMillis() + ext;
     }
 
+    private String writeTempExportFile(String name, byte[] bytes) throws Exception {
+        File dir = new File(activity.getCacheDir(), "rbx_blender_exports");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new Exception("Tidak bisa membuat folder ekspor sementara");
+        }
+        File outFile = new File(dir, sanitizeExportName(name));
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(bytes);
+            fos.flush();
+        }
+        return outFile.getAbsolutePath();
+    }
+
     private void writeExportAndReturn(String name, byte[] bytes) {
         try {
-            File dir = new File(activity.getCacheDir(), "rbx_blender_exports");
-            if (!dir.exists() && !dir.mkdirs()) {
-                throw new Exception("Tidak bisa membuat folder ekspor sementara");
-            }
-            File outFile = new File(dir, sanitizeExportName(name));
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(bytes);
-                fos.flush();
-            }
-            final String absPath = outFile.getAbsolutePath();
+            final String absPath = writeTempExportFile(name, bytes);
             activity.runOnUiThread(() -> {
                 Callback cb = callback;
                 if (cb != null) {
@@ -395,7 +587,7 @@ public class RbxBlenderOverlay {
         bg.setColor(bgColor);
         bg.setCornerRadius(dp(6));
         tv.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(26));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(26), dp(22));
         lp.leftMargin = dp(4);
         tv.setLayoutParams(lp);
         tv.setOnClickListener(onClick);
@@ -434,8 +626,7 @@ public class RbxBlenderOverlay {
         floatTitle.setTextSize(12);
         floatTitle.setTypeface(Typeface.DEFAULT_BOLD);
         floatTitle.setSingleLine(true);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        bar.addView(floatTitle, tlp);
+        bar.addView(floatTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         bar.addView(makeWinBtn("<", Color.argb(80, 255, 255, 255), v -> {
             if (floatWeb != null && floatWeb.canGoBack()) floatWeb.goBack();
@@ -675,6 +866,43 @@ public class RbxBlenderOverlay {
                 }
             } catch (Exception e) {
                 toast("Gagal: " + e.getMessage());
+            }
+        }
+
+        @JavascriptInterface
+        public void onBlenderReady() {
+            pageReady = true;
+            readyLatch.countDown();
+        }
+
+        @JavascriptInterface
+        public void setMiniStatus(String text) {
+            RbxBlenderOverlay.this.setMiniStatus(text);
+        }
+
+        @JavascriptInterface
+        public void replyBridge(int id, String json) {
+            LinkedBlockingQueue<String> q = bridgeWaiting.get(id);
+            if (q != null) q.offer(json == null ? "" : json);
+        }
+
+        @JavascriptInterface
+        public String writeTempExportText(String name, String textData) {
+            try {
+                byte[] bytes = (textData == null ? "" : textData).getBytes(StandardCharsets.UTF_8);
+                return writeTempExportFile(name, bytes);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String writeTempExportBase64(String name, String base64Data) {
+            try {
+                byte[] bytes = Base64.decode(base64Data == null ? "" : base64Data, Base64.DEFAULT);
+                return writeTempExportFile(name, bytes);
+            } catch (Exception e) {
+                return "";
             }
         }
 

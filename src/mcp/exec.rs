@@ -107,6 +107,12 @@ impl Editor {
             #[cfg(not(target_arch = "wasm32"))]
             "insert_model" => self.mcp_writable().and_then(|_| self.mcp_insert_model(a)).map(Into::into),
             #[cfg(not(target_arch = "wasm32"))]
+            "blender_run" => self.mcp_blender_run(a),
+            #[cfg(not(target_arch = "wasm32"))]
+            "blender_send_to_map" => self.mcp_writable().and_then(|_| self.mcp_blender_send_to_map(a)),
+            #[cfg(not(target_arch = "wasm32"))]
+            "blender_close" => self.mcp_blender_close(a).map(Into::into),
+            #[cfg(not(target_arch = "wasm32"))]
             "apply_project" => self.mcp_apply_project(a).map(Into::into),
             "undo" | "redo" => self.mcp_writable().and_then(|_| self.mcp_undo(tool == "undo")).map(Into::into),
             #[cfg(not(target_arch = "wasm32"))]
@@ -928,6 +934,162 @@ impl Editor {
             self.game.doc.rename(r, n);
         }
         Ok(ToolResult::json(&json!({ "path": tree::path(&self.game.doc, r), "id": tree::id(r) })))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mcp_blender_run(&mut self, a: &J) -> R<Step> {
+        let has_action = s(a, "action").is_some_and(|x| !x.is_empty());
+        let has_steps = a.get("steps").and_then(|v| v.as_array()).is_some_and(|arr| !arr.is_empty());
+        if !has_action && !has_steps {
+            return Err("Provide \"action\" or non-empty \"steps\"".into());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = a;
+            return Err("RBX Blender MCP is bundled in the Android APK build".into());
+        }
+        #[cfg(target_os = "android")]
+        {
+            let mut req = json!({ "op": "run" });
+            if let Some(act) = s(a, "action") {
+                req["action"] = json!(act);
+            }
+            if let Some(args) = a.get("args") {
+                req["args"] = args.clone();
+            }
+            if let Some(steps) = a.get("steps") {
+                req["steps"] = steps.clone();
+            }
+            if let Some(status) = s(a, "status") {
+                req["status"] = json!(status);
+            }
+            let req_str = req.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("blender-mcp-run".into())
+                .spawn(move || {
+                    let res = match rustudio_core::android_ffi::blender_mcp_call(&req_str) {
+                        Ok(raw) => match serde_json::from_str::<J>(&raw) {
+                            Ok(v) if v.get("ok").and_then(|b| b.as_bool()) == Some(true) => {
+                                let content = v
+                                    .get("content")
+                                    .and_then(|c| c.as_array())
+                                    .cloned()
+                                    .unwrap_or_else(|| vec![json!({ "type": "text", "text": raw })]);
+                                ToolResult { content, is_error: false }
+                            }
+                            Ok(v) => ToolResult::error(
+                                v.get("error")
+                                    .and_then(|e| e.as_str())
+                                    .unwrap_or("RBX Blender command failed")
+                                    .to_string(),
+                            ),
+                            Err(e) => ToolResult::error(format!("Invalid bridge JSON: {e}")),
+                        },
+                        Err(e) => ToolResult::error(e),
+                    };
+                    let _ = tx.send(res);
+                })
+                .map_err(|e| format!("Could not spawn blender-mcp thread: {e}"))?;
+            Ok(Step::Wait(Op::BlenderRun { rx }, Duration::from_secs(90)))
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mcp_blender_send_to_map(&mut self, a: &J) -> R<Step> {
+        let parent = match s(a, "parent") {
+            Some(p) => self.mcp_resolve(p)?,
+            None => self.game.doc.workspace().ok_or("no Workspace")?,
+        };
+        let format = s(a, "format").unwrap_or("auto").to_string();
+        let name = s(a, "name").map(str::to_string);
+        let position = a.get("position").and_then(|v| v.as_array()).and_then(|arr| {
+            if arr.len() == 3 {
+                Some([
+                    arr[0].as_f64()? as f32,
+                    arr[1].as_f64()? as f32,
+                    arr[2].as_f64()? as f32,
+                ])
+            } else {
+                None
+            }
+        });
+        let close_overlay = flag(a, "close_overlay", true);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (parent, format, name, position, close_overlay);
+            return Err("RBX Blender MCP is bundled in the Android APK build".into());
+        }
+        #[cfg(target_os = "android")]
+        {
+            let mut req = json!({
+                "op": "export_map",
+                "format": format,
+                "close_overlay": close_overlay,
+            });
+            if let Some(n) = name.as_deref() {
+                req["name"] = json!(n);
+            }
+            let req_str = req.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("blender-mcp-export".into())
+                .spawn(move || {
+                    let result = (|| -> Result<(rbx_dom_weak::WeakDom, String, String), String> {
+                        let raw = rustudio_core::android_ffi::blender_mcp_call(&req_str)?;
+                        let v: J = serde_json::from_str(&raw)
+                            .map_err(|e| format!("Invalid bridge JSON: {e}"))?;
+                        if v.get("ok").and_then(|b| b.as_bool()) != Some(true) {
+                            return Err(v
+                                .get("error")
+                                .and_then(|e| e.as_str())
+                                .unwrap_or("RBX Blender export failed")
+                                .to_string());
+                        }
+                        let path = v
+                            .get("path")
+                            .and_then(|p| p.as_str())
+                            .filter(|p| !p.is_empty())
+                            .ok_or("RBX Blender export returned empty path")?;
+                        let fmt = v
+                            .get("format")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("auto")
+                            .to_string();
+                        let label = v
+                            .get("name")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("RBXBlenderModel")
+                            .to_string();
+                        let dom = rustudio_core::asset_import::import_local_file(
+                            Path::new(path),
+                            rustudio_core::asset_import::TargetKind::Workspace,
+                        )?;
+                        Ok((dom, fmt, label))
+                    })();
+                    let _ = tx.send(result);
+                })
+                .map_err(|e| format!("Could not spawn blender export thread: {e}"))?;
+            Ok(Step::Wait(
+                Op::BlenderImport { rx, parent, position, name },
+                Duration::from_secs(90),
+            ))
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mcp_blender_close(&mut self, a: &J) -> R<ToolResult> {
+        let mode = s(a, "mode").unwrap_or("close");
+        #[cfg(target_os = "android")]
+        {
+            rustudio_core::android_ffi::blender_overlay_control(mode);
+            Ok(ToolResult::text(json!({ "ok": true, "mode": mode }).to_string()))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = mode;
+            Err("RBX Blender MCP is bundled in the Android APK build".into())
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2084,6 +2246,61 @@ impl Editor {
                     Some(ToolResult::error(format!("{label} thread stopped unexpectedly")))
                 }
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            Op::BlenderRun { rx } => match rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    None
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(ToolResult::error("RBX Blender bridge thread stopped unexpectedly"))
+                }
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            Op::BlenderImport { rx, parent, position, name } => match rx.try_recv() {
+                Ok(Ok((mut dom, fmt, label))) => {
+                    let roots = dom.root().children().to_vec();
+                    crate::toolbox::insert::pose_rigs(&mut dom, &roots);
+                    if let Some(custom_name) = name.as_deref().filter(|s| !s.is_empty()) {
+                        if roots.len() == 1 {
+                            if let Some(inst) = dom.get_by_ref_mut(roots[0]) {
+                                inst.name = custom_name.to_string();
+                            }
+                        }
+                    }
+                    if let Some([px, py, pz]) = *position {
+                        if let Some((lo, hi)) = crate::toolbox::insert::aabb(&dom, &roots) {
+                            let anchor = glam::Vec3::new((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5);
+                            let target = glam::Vec3::new(px, py, pz);
+                            crate::toolbox::insert::translate(&mut dom, &roots, target - anchor);
+                        }
+                    }
+                    let refs = self.game.doc.try_paste_dom(dom, *parent, "Insert RBX Blender model (MCP)");
+                    if refs.is_empty() {
+                        Some(ToolResult::error(format!("{label}: exported model contained no objects")))
+                    } else {
+                        let paths: Vec<String> = refs.iter().map(|r| tree::path(&self.game.doc, *r)).collect();
+                        self.select_created(refs);
+                        self.show_mobile_toast(
+                            "cube",
+                            format!("Model dimasukkan: {label}"),
+                            crate::mobile_ui::ActionToastTone::Neutral,
+                        );
+                        Some(ToolResult::text(
+                            json!({ "ok": true, "format": fmt, "inserted": paths }).to_string(),
+                        ))
+                    }
+                }
+                Ok(Err(e)) => Some(ToolResult::error(e)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    None
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(ToolResult::error("RBX Blender import thread stopped unexpectedly"))
+                }
+            },
             Op::Profile { started, duration, top, spikes, save_path, capture_scripts, guard } => {
                 ctx.request_repaint();
                 if started.elapsed() < *duration {
@@ -2190,6 +2407,10 @@ impl Editor {
             Op::UploadBatch { .. } => ToolResult::error("Batch asset upload timed out"),
             #[cfg(not(target_arch = "wasm32"))]
             Op::BgJson { label, .. } => ToolResult::error(format!("{label} timed out")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Op::BlenderRun { .. } => ToolResult::error("RBX Blender action timed out"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Op::BlenderImport { .. } => ToolResult::error("RBX Blender export/import timed out"),
             Op::Profile { .. } => ToolResult::error("Profile capture timed out"),
             Op::PixelInspect { .. } => ToolResult::error(if self.app_suspended {
                 "Pixel inspect timed out because Rustudio is in the background"
