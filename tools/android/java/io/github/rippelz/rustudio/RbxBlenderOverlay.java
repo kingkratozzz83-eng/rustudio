@@ -17,6 +17,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -33,6 +35,7 @@ import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -95,9 +98,14 @@ public class RbxBlenderOverlay {
     private TextView floatTitle;
     private TextView floatBubble;
     private volatile boolean miniMode = false;
+    private volatile boolean aiSessionActive = false;
     private volatile boolean closing = false;
     private volatile boolean cleaned = false;
     private volatile boolean pageReady = false;
+    private long lastMiniCloseWarnMs = 0L;
+    private int lastMiniX = -1;
+    private int lastMiniY = -1;
+    private final AtomicInteger inFlightMcpCalls = new AtomicInteger(0);
     private final CountDownLatch readyLatch = new CountDownLatch(1);
     private final AtomicInteger bridgeSeq = new AtomicInteger();
     private final ConcurrentHashMap<Integer, LinkedBlockingQueue<String>> bridgeWaiting = new ConcurrentHashMap<>();
@@ -112,6 +120,75 @@ public class RbxBlenderOverlay {
 
     public boolean isMiniMode() {
         return miniMode;
+    }
+
+    public boolean isAiSessionActive() {
+        return aiSessionActive || inFlightMcpCalls.get() > 0;
+    }
+
+    public boolean hasInFlightMcpCalls() {
+        return inFlightMcpCalls.get() > 0;
+    }
+
+    public void setAiSessionActive(boolean active) {
+        this.aiSessionActive = active;
+        activity.runOnUiThread(() -> {
+            if (!closing && !cleaned && w != null) {
+                boolean eff = isAiSessionActive();
+                w.evaluateJavascript("if(window.setRustudioAiSession)window.setRustudioAiSession(" + eff + ");", null);
+            }
+        });
+    }
+
+    public void onActivityPause() {
+        activity.runOnUiThread(() -> {
+            if (closing || cleaned) return;
+            if (w != null) {
+                try {
+                    w.evaluateJavascript("if(window.setRustudioAppPaused)window.setRustudioAppPaused(true);", null);
+                } catch (Throwable ignored) { }
+                try { w.onPause(); } catch (Throwable ignored) { }
+            }
+            if (floatWeb != null) {
+                try { floatWeb.onPause(); } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    public void onActivityResume() {
+        activity.runOnUiThread(() -> {
+            if (closing || cleaned) return;
+            if (w != null) {
+                try { w.onResume(); } catch (Throwable ignored) { }
+                try {
+                    w.evaluateJavascript("if(window.setRustudioAppPaused)window.setRustudioAppPaused(false);", null);
+                } catch (Throwable ignored) { }
+            }
+            if (floatWeb != null) {
+                try { floatWeb.onResume(); } catch (Throwable ignored) { }
+            }
+            if (isShowing()) {
+                applyWindowMode(miniMode);
+            }
+        });
+    }
+
+    public void onConfigChanged() {
+        activity.runOnUiThread(() -> {
+            if (!isShowing()) return;
+            applyWindowMode(miniMode);
+            if (w != null) {
+                w.evaluateJavascript("if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + miniMode + ");", null);
+            }
+        });
+    }
+
+    public void trimMemory() {
+        activity.runOnUiThread(() -> {
+            if (w != null && !closing && !cleaned && inFlightMcpCalls.get() == 0) {
+                try { w.clearCache(false); } catch (Throwable ignored) { }
+            }
+        });
     }
 
     public boolean awaitReady(long timeoutMs) {
@@ -209,14 +286,18 @@ public class RbxBlenderOverlay {
     public void show(Callback cb, boolean startMini) {
         this.callback = cb;
         this.miniMode = startMini;
+        this.aiSessionActive = startMini;
         this.closing = false;
         this.cleaned = false;
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            cleanupResources(false);
+            return;
+        }
 
         dialog = new Dialog(activity, android.R.style.Theme_NoTitleBar_Fullscreen) {
             @Override
             public void onBackPressed() {
                 if (miniMode) {
-                    closeAnimated(null);
                     return;
                 }
                 if (floatWin != null && floatWin.getVisibility() == View.VISIBLE) {
@@ -225,6 +306,11 @@ public class RbxBlenderOverlay {
                     } else {
                         minimizeFloatingWeb();
                     }
+                    return;
+                }
+                if (isAiSessionActive()) {
+                    setMiniMode(true);
+                    toast("Kembali ke Mini Preview AI");
                     return;
                 }
                 closeAnimated(null);
@@ -280,7 +366,18 @@ public class RbxBlenderOverlay {
         miniBar.addView(miniStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         miniBar.addView(makeWinBtn("⤢", Color.argb(110, 56, 189, 248), v -> setMiniMode(false)));
-        miniBar.addView(makeWinBtn("✕", Color.argb(155, 239, 68, 68), v -> closeAnimated(null)));
+        miniBar.addView(makeWinBtn("✕", Color.argb(155, 239, 68, 68), v -> {
+            if (inFlightMcpCalls.get() > 0) {
+                long now = SystemClock.uptimeMillis();
+                if ((now - lastMiniCloseWarnMs) > 2500L) {
+                    lastMiniCloseWarnMs = now;
+                    toast("AI sedang modeling… ketuk ✕ lagi untuk tutup paksa");
+                    return;
+                }
+            }
+            aiSessionActive = false;
+            closeAnimated(null);
+        }));
 
         miniBar.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy;
@@ -305,7 +402,9 @@ public class RbxBlenderOverlay {
                         int maxY = Math.max(0, dm.heightPixels - lp.height);
                         lp.x = Math.max(0, Math.min(maxX, nx));
                         lp.y = Math.max(0, Math.min(maxY, ny));
-                        wnd.setAttributes(lp);
+                        lastMiniX = lp.x;
+                        lastMiniY = lp.y;
+                        try { wnd.setAttributes(lp); } catch (Throwable ignored) { }
                         return true;
                 }
                 return false;
@@ -316,7 +415,7 @@ public class RbxBlenderOverlay {
 
         w = new WebView(activity);
         w.setBackgroundColor(BG_COLOR);
-        w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        w.setLayerType(View.LAYER_TYPE_NONE, null);
         contentCol.addView(w, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -332,6 +431,13 @@ public class RbxBlenderOverlay {
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 return serveBundledAsset(r.getUrl());
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                toast("WebView 3D di-reset sistem (memori rendah)");
+                cleanupResources(true);
+                return true;
+            }
         });
         w.setWebChromeClient(new WebChromeClient());
         w.addJavascriptInterface(new Bridge(), "Android");
@@ -344,7 +450,12 @@ public class RbxBlenderOverlay {
 
         root.setAlpha(0f);
         root.setTranslationY(dp(startMini ? -12 : 20));
-        dialog.show();
+        try {
+            dialog.show();
+        } catch (Throwable e) {
+            cleanupResources(false);
+            return;
+        }
         applyWindowMode(startMini);
         String url = "https://" + ASSET_HOST + "/index.html" + (startMini ? "?mini=1" : "");
         w.loadUrl(url);
@@ -357,7 +468,7 @@ public class RbxBlenderOverlay {
     }
 
     private void applyWindowMode(boolean mini) {
-        if (dialog == null || dialog.getWindow() == null || root == null) return;
+        if (dialog == null || dialog.getWindow() == null || root == null || activity.isFinishing() || activity.isDestroyed()) return;
         Window win = dialog.getWindow();
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
         WindowManager.LayoutParams lp = win.getAttributes();
@@ -373,17 +484,19 @@ public class RbxBlenderOverlay {
 
             int miniW = Math.min(dp(270), Math.max(dp(200), (int) (dm.widthPixels * 0.44f)));
             int miniH = Math.min(dp(200), Math.max(dp(150), (int) (dm.heightPixels * 0.38f)));
+            int maxX = Math.max(0, dm.widthPixels - miniW);
+            int maxY = Math.max(0, dm.heightPixels - miniH);
             lp.width = miniW;
             lp.height = miniH;
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = Math.max(dp(8), dm.widthPixels - miniW - dp(10));
-            lp.y = dp(48);
+            lp.x = lastMiniX >= 0 ? Math.max(0, Math.min(maxX, lastMiniX)) : Math.max(dp(8), dm.widthPixels - miniW - dp(10));
+            lp.y = lastMiniY >= 0 ? Math.max(0, Math.min(maxY, lastMiniY)) : dp(48);
             lp.dimAmount = 0f;
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-            win.setAttributes(lp);
+            try { win.setAttributes(lp); } catch (Throwable ignored) { }
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         } else {
             if (miniBar != null) miniBar.setVisibility(View.GONE);
@@ -399,19 +512,34 @@ public class RbxBlenderOverlay {
             lp.dimAmount = 0f;
             lp.flags = WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-            win.setAttributes(lp);
+            try { win.setAttributes(lp); } catch (Throwable ignored) { }
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             applyFullscreen(win);
+        }
+        root.requestLayout();
+        if (w != null) {
+            w.requestLayout();
+            w.invalidate();
         }
     }
 
     public void setMiniMode(boolean mini) {
         activity.runOnUiThread(() -> {
-            if (dialog == null || !dialog.isShowing() || closing) return;
+            if (dialog == null || !dialog.isShowing() || closing || activity.isFinishing() || activity.isDestroyed()) return;
             miniMode = mini;
             applyWindowMode(mini);
             if (w != null) {
-                w.evaluateJavascript("if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + mini + ");", null);
+                w.evaluateJavascript(
+                        "if(window.setRustudioAiSession)window.setRustudioAiSession(" + isAiSessionActive() + ");"
+                        + "if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + mini + ");",
+                        null);
+            }
+            if (root != null) {
+                root.postDelayed(() -> {
+                    if (!closing && !cleaned && w != null) {
+                        w.evaluateJavascript("if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + miniMode + ");", null);
+                    }
+                }, 220);
             }
         });
     }
@@ -428,10 +556,13 @@ public class RbxBlenderOverlay {
         if (closing || cleaned || w == null) {
             return "{\"ok\":false,\"error\":\"RBX Blender overlay tidak aktif\"}";
         }
+        aiSessionActive = true;
+        inFlightMcpCalls.incrementAndGet();
         final int id = bridgeSeq.incrementAndGet();
         LinkedBlockingQueue<String> q = new LinkedBlockingQueue<>();
         bridgeWaiting.put(id, q);
-        final String js = "if(window.rustudioMcpBridge){window.rustudioMcpBridge(" + id + "," + JSONObject.quote(reqJson) + ");}"
+        final String js = "if(window.setRustudioAiSession)window.setRustudioAiSession(true);"
+                + "if(window.rustudioMcpBridge){window.rustudioMcpBridge(" + id + "," + JSONObject.quote(reqJson) + ");}"
                 + "else if(window.Android&&Android.replyBridge){Android.replyBridge(" + id + ",'{\"ok\":false,\"error\":\"bridge JS belum siap\"}');}";
         activity.runOnUiThread(() -> {
             if (w != null && !closing && !cleaned) {
@@ -446,6 +577,7 @@ public class RbxBlenderOverlay {
         } catch (InterruptedException e) {
             return "{\"ok\":false,\"error\":\"Bridge interrupted\"}";
         } finally {
+            inFlightMcpCalls.decrementAndGet();
             bridgeWaiting.remove(id);
         }
     }
@@ -478,7 +610,27 @@ public class RbxBlenderOverlay {
         cleanupResources(true);
     }
 
+    private void destroyWebViewSafely(WebView web, boolean removeAndroidBridge) {
+        if (web == null) return;
+        try {
+            if (web.getParent() instanceof ViewGroup) {
+                ((ViewGroup) web.getParent()).removeView(web);
+            }
+        } catch (Throwable ignored) { }
+        try { web.stopLoading(); } catch (Throwable ignored) { }
+        if (removeAndroidBridge) {
+            try { web.removeJavascriptInterface("Android"); } catch (Throwable ignored) { }
+        }
+        try { web.onPause(); } catch (Throwable ignored) { }
+        try { web.loadUrl("about:blank"); } catch (Throwable ignored) { }
+        try { web.destroy(); } catch (Throwable ignored) { }
+    }
+
     private void cleanupResources(boolean dismissDialog) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            activity.runOnUiThread(() -> cleanupResources(dismissDialog));
+            return;
+        }
         if (cleaned) return;
         cleaned = true;
         readyLatch.countDown();
@@ -487,25 +639,24 @@ public class RbxBlenderOverlay {
         }
         bridgeWaiting.clear();
         if (floatWeb != null) {
-            try { floatWeb.destroy(); } catch (Exception ignored) { }
+            destroyWebViewSafely(floatWeb, false);
             floatWeb = null;
         }
-        if (root != null) {
-            try { root.animate().cancel(); } catch (Exception ignored) { }
-            try { root.removeAllViews(); } catch (Exception ignored) { }
-            root = null;
-        }
         if (w != null) {
-            try { w.onPause(); } catch (Exception ignored) { }
-            try { w.destroy(); } catch (Exception ignored) { }
+            destroyWebViewSafely(w, true);
             w = null;
+        }
+        if (root != null) {
+            try { root.animate().cancel(); } catch (Throwable ignored) { }
+            try { root.removeAllViews(); } catch (Throwable ignored) { }
+            root = null;
         }
         if (dismissDialog && dialog != null) {
             try {
                 if (dialog.isShowing()) {
                     dialog.dismiss();
                 }
-            } catch (Exception ignored) { }
+            } catch (Throwable ignored) { }
         }
         dialog = null;
         Callback cb = callback;
@@ -672,6 +823,19 @@ public class RbxBlenderOverlay {
                 try {
                     activity.startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 } catch (Exception ignored) { }
+                return true;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                activity.runOnUiThread(() -> {
+                    if (floatWeb != null) {
+                        destroyWebViewSafely(floatWeb, false);
+                        floatWeb = null;
+                    }
+                    if (floatWin != null) floatWin.setVisibility(View.GONE);
+                    if (floatBubble != null) floatBubble.setVisibility(View.GONE);
+                });
                 return true;
             }
         });
@@ -858,6 +1022,30 @@ public class RbxBlenderOverlay {
         public void onBlenderReady() {
             pageReady = true;
             readyLatch.countDown();
+            activity.runOnUiThread(() -> {
+                if (!closing && !cleaned && w != null) {
+                    w.evaluateJavascript(
+                            "if(window.setRustudioAiSession)window.setRustudioAiSession(" + isAiSessionActive() + ");"
+                            + "if(window.setRustudioMiniMode)window.setRustudioMiniMode(" + miniMode + ");",
+                            null);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isAiSessionActive() {
+            return RbxBlenderOverlay.this.isAiSessionActive();
+        }
+
+        @JavascriptInterface
+        public void minimizeToMini() {
+            setMiniMode(true);
+        }
+
+        @JavascriptInterface
+        public void forceCloseToRustudio() {
+            aiSessionActive = false;
+            closeAnimated(null);
         }
 
         @JavascriptInterface
@@ -909,6 +1097,12 @@ public class RbxBlenderOverlay {
 
         @JavascriptInterface
         public void closeToRustudio() {
+            if (!miniMode && isAiSessionActive()) {
+                setMiniMode(true);
+                toast("Kembali ke Mini Preview AI");
+                return;
+            }
+            aiSessionActive = false;
             closeAnimated(null);
         }
 

@@ -4,12 +4,12 @@
 //! `crates/rustudio-android/src/lib.rs` (`android_main`) with the JVM and
 //! Activity pointers from `android_activity::AndroidApp`.
 
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{c_void, CString};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use jni_sys::{jclass, jfloatArray, jint, jobject, jstring, JNIEnv, JavaVM, JNI_EDETACHED, JNI_OK, JNI_VERSION_1_6};
+use jni_sys::{jchar, jclass, jfloatArray, jint, jobject, jsize, jstring, JNIEnv, JavaVM, JNI_EDETACHED, JNI_OK, JNI_VERSION_1_6};
 
 struct AndroidRuntime {
     vm: *mut JavaVM,
@@ -66,6 +66,24 @@ static HAS_PENDING_OPEN: AtomicBool = AtomicBool::new(true);
 static HAS_HARDWARE_KEYBOARD: AtomicBool = AtomicBool::new(false);
 static HARDWARE_KEYBOARD_CHECKED: AtomicBool = AtomicBool::new(false);
 static HAS_CLIPBOARD_TEXT: AtomicBool = AtomicBool::new(false);
+static LAST_JNI_PTR: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+static LAST_JNI_LEN: AtomicUsize = AtomicUsize::new(0);
+
+fn record_jni(name: &'static str) {
+    LAST_JNI_PTR.store(name.as_ptr() as *mut u8, Ordering::Relaxed);
+    LAST_JNI_LEN.store(name.len(), Ordering::Relaxed);
+}
+
+/// Async-signal-safe lookup of the last JNI method invoked from Rust.
+pub fn last_jni_method() -> &'static str {
+    let ptr = LAST_JNI_PTR.load(Ordering::Relaxed);
+    let len = LAST_JNI_LEN.load(Ordering::Relaxed);
+    if ptr.is_null() || len == 0 {
+        return "";
+    }
+    // SAFETY: only populated with `&'static str` byte pointers and lengths.
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("") }
+}
 
 /// Initializes (or re-initializes on Activity recreation) the Android runtime
 /// bridge from `android_main`.
@@ -188,6 +206,7 @@ unsafe fn with_env_raw<R>(vm: *mut JavaVM, f: impl FnOnce(*mut JNIEnv) -> R) -> 
     }
     let out = f(env);
     if attached {
+        clear_exc(env);
         if let Some(detach) = (**vm).DetachCurrentThread {
             let _ = detach(vm);
         }
@@ -201,32 +220,53 @@ fn with_activity<R>(f: impl FnOnce(*mut JNIEnv, jobject, jclass) -> R) -> Option
 }
 
 unsafe fn new_jstring(env: *mut JNIEnv, s: &str) -> jstring {
-    let Some(f) = (**env).NewStringUTF else {
+    let Some(new_str) = (**env).NewString else {
         return std::ptr::null_mut();
     };
-    let c = CString::new(s.replace('\0', "")).unwrap_or_else(|_| CString::new("").unwrap());
-    f(env, c.as_ptr())
+    let utf16: Vec<jchar> = s.encode_utf16().collect();
+    let len = utf16.len().min(jsize::MAX as usize) as jsize;
+    static EMPTY: [jchar; 1] = [0];
+    let ptr = if len == 0 { EMPTY.as_ptr() } else { utf16.as_ptr() };
+    let js = new_str(env, ptr, len);
+    if clear_exc(env) {
+        return std::ptr::null_mut();
+    }
+    js
 }
 
 unsafe fn take_jstring(env: *mut JNIEnv, js: jstring) -> Option<String> {
     if js.is_null() {
         return None;
     }
-    let get_utf = (**env).GetStringUTFChars?;
-    let rel_utf = (**env).ReleaseStringUTFChars?;
-    let ptr = get_utf(env, js, std::ptr::null_mut());
-    let out = if ptr.is_null() {
+    let (Some(get_len), Some(get_chars), Some(rel_chars)) = (
+        (**env).GetStringLength,
+        (**env).GetStringChars,
+        (**env).ReleaseStringChars,
+    ) else {
+        delete_local_ref(env, js);
+        return None;
+    };
+    let len = get_len(env, js);
+    if clear_exc(env) || len <= 0 {
+        delete_local_ref(env, js);
+        return None;
+    }
+    let ptr = get_chars(env, js, std::ptr::null_mut());
+    let out = if ptr.is_null() || clear_exc(env) {
         None
     } else {
-        let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-        rel_utf(env, js, ptr);
+        let slice = std::slice::from_raw_parts(ptr, len as usize);
+        let s = String::from_utf16_lossy(slice);
+        rel_chars(env, js, ptr);
+        clear_exc(env);
         (!s.is_empty()).then_some(s)
     };
     delete_local_ref(env, js);
     out
 }
 
-fn call_void(method: &str) {
+fn call_void(method: &'static str) {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return };
     let sig = c"()V";
     let _ = with_activity(|env, act, cls| unsafe {
@@ -242,7 +282,8 @@ fn call_void(method: &str) {
     });
 }
 
-fn call_void_bool(method: &str, arg: bool) {
+fn call_void_bool(method: &'static str, arg: bool) {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return };
     let sig = c"(Z)V";
     let _ = with_activity(|env, act, cls| unsafe {
@@ -258,7 +299,8 @@ fn call_void_bool(method: &str, arg: bool) {
     });
 }
 
-fn call_void_int(method: &str, arg: i32) {
+fn call_void_int(method: &'static str, arg: i32) {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return };
     let sig = c"(I)V";
     let _ = with_activity(|env, act, cls| unsafe {
@@ -274,7 +316,8 @@ fn call_void_int(method: &str, arg: i32) {
     });
 }
 
-fn call_void_str(method: &str, arg: &str) {
+fn call_void_str(method: &'static str, arg: &str) {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return };
     let sig = c"(Ljava/lang/String;)V";
     let _ = with_activity(|env, act, cls| unsafe {
@@ -294,7 +337,8 @@ fn call_void_str(method: &str, arg: &str) {
     });
 }
 
-fn call_bool(method: &str) -> bool {
+fn call_bool(method: &'static str) -> bool {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return false };
     let sig = c"()Z";
     with_activity(|env, act, cls| unsafe {
@@ -311,7 +355,8 @@ fn call_bool(method: &str) -> bool {
     .unwrap_or(false)
 }
 
-fn call_int(method: &str) -> i32 {
+fn call_int(method: &'static str) -> i32 {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return 0 };
     let sig = c"()I";
     with_activity(|env, act, cls| unsafe {
@@ -328,7 +373,8 @@ fn call_int(method: &str) -> i32 {
     .unwrap_or(0)
 }
 
-fn call_float(method: &str) -> f32 {
+fn call_float(method: &'static str) -> f32 {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return 0.0 };
     let sig = c"()F";
     with_activity(|env, act, cls| unsafe {
@@ -345,7 +391,8 @@ fn call_float(method: &str) -> f32 {
     .unwrap_or(0.0)
 }
 
-fn call_string(method: &str) -> Option<String> {
+fn call_string(method: &'static str) -> Option<String> {
+    record_jni(method);
     let Ok(m) = CString::new(method) else { return None };
     let sig = c"()Ljava/lang/String;";
     with_activity(|env, act, cls| unsafe {
@@ -419,6 +466,7 @@ pub fn refresh_window_metrics() {
 }
 
 fn poll_safe_insets_dp_jni() -> [f32; 4] {
+    record_jni("getSafeInsetsDp");
     with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call), Some(get_len), Some(get_region)) = (
             (**env).GetMethodID,
@@ -484,6 +532,7 @@ pub fn set_keyboard_autocorrect(enabled: bool) {
 
 /// Engages or releases Android API 26+ hardware pointer capture on `RustudioActivity`.
 pub fn set_pointer_capture(capture: bool) {
+    record_jni("setPointerCapture");
     let _ = with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call)) = ((**env).GetMethodID, (**env).CallVoidMethod) else {
             return;
@@ -532,6 +581,7 @@ pub fn clipboard_get() -> Option<String> {
 }
 
 pub fn share_text(title: &str, text: &str) -> bool {
+    record_jni("shareText");
     with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call)) = ((**env).GetMethodID, (**env).CallBooleanMethod) else {
             return false;
@@ -618,6 +668,7 @@ pub fn take_pending_open_url() -> Option<PathBuf> {
 }
 
 pub fn file_dialog(mode: u8, title: &str, default_name: &str, extensions_csv: &str) -> Vec<PathBuf> {
+    record_jni("runFileDialog");
     let raw = with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call)) = ((**env).GetMethodID, (**env).CallObjectMethod) else {
             return None;
@@ -661,6 +712,7 @@ pub fn file_dialog(mode: u8, title: &str, default_name: &str, extensions_csv: &s
 }
 
 pub fn alert(title: &str, body: &str) {
+    record_jni("showAlert");
     let _ = with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call)) = ((**env).GetMethodID, (**env).CallVoidMethod) else {
             return;
@@ -754,6 +806,7 @@ pub fn device_info() -> String {
 
 /// Returns the installed Android `versionCode` from `PackageManager`.
 pub fn app_version_code() -> u64 {
+    record_jni("getAppVersionCode");
     with_activity(|env, act, cls| unsafe {
         let (Some(get_mid), Some(call)) = ((**env).GetMethodID, (**env).CallLongMethod) else {
             return 0u64;
@@ -784,6 +837,7 @@ pub fn can_install_packages() -> bool {
 /// Returns `Err("PERMISSION_REQUIRED")` after opening Android's
 /// "Install unknown apps" settings screen when permission is not yet granted.
 pub fn install_apk(apk_path: &std::path::Path) -> Result<(), String> {
+    record_jni("installApk");
     let Some(path_str) = apk_path.to_str() else {
         return Err("invalid APK path".into());
     };
@@ -826,7 +880,8 @@ pub fn install_apk(apk_path: &std::path::Path) -> Result<(), String> {
 }
 
 /// Calls a `String -> String` method on `RustudioActivity`.
-fn call_string_with_string(method: &str, arg: &str) -> Option<String> {
+fn call_string_with_string(method: &'static str, arg: &str) -> Option<String> {
+    record_jni(method);
     let Ok(m) = CString::new(method) else {
         return None;
     };

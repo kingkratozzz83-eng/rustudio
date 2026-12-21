@@ -615,7 +615,9 @@ body.theme-mc .ccol-sw,body.theme-mc .ccol-prev{border-radius:4px}
 #sendFmtBtn{padding:0 7px;min-width:26px}
 #sendRustudioMenu{right:8px;left:auto;min-width:230px}
 #backRustudioBtn{color:#fca5a5}
-body.ai-mini #top,body.ai-mini #bar,body.ai-mini #sheet,body.ai-mini #ssheet,body.ai-mini #rsheet,body.ai-mini #outPanel,body.ai-mini #mainMenuOverlay,body.ai-mini #onboardingOverlay,body.ai-mini .menu{display:none!important}
+#miniRustudioBtn{color:#7dd3fc;gap:4px;padding:0 8px}
+body.ai-session #miniRustudioBtn{color:#ecfdf5;background:linear-gradient(135deg,rgba(16,185,129,.35),rgba(56,189,248,.32));border-color:rgba(52,211,153,.65);font-weight:700}
+body.ai-mini #top,body.ai-mini #bar,body.ai-mini #sheet,body.ai-mini #ssheet,body.ai-mini #rsheet,body.ai-mini #outPanel,body.ai-mini #mainMenuOverlay,body.ai-mini #onbModal,body.ai-mini .menu{display:none!important}
 body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
 </style></head><body>
 <canvas id="c"></canvas>
@@ -623,6 +625,7 @@ body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
 <div id="top">
  <div class="pill-grp glass">
   <button id="backRustudioBtn" title="Kembali ke RuStudio" style="display:none"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+  <button id="miniRustudioBtn" title="Kecilkan ke Mini Preview" style="display:none"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="7" rx="1" fill="currentColor"/></svg><span id="miniBtnLbl">Mini</span></button>
   <button id="homeBtn" title="Menu Utama" data-i18n-title="nav_home"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg></button>
   <button id="quickSaveBtn" title="Simpan" data-i18n-title="nav_save"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></button>
   <button id="addb" title="Tambah" data-i18n-title="nav_add"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -1034,6 +1037,7 @@ body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
    </div>
    <div class="mm-head-acts">
     <button type="button" id="mmBackRustudioBtn" class="glass" style="display:none">← RuStudio</button>
+    <button type="button" id="mmMiniRustudioBtn" class="glass" style="display:none">⊟ Mini Preview</button>
     <button type="button" id="mmSettingsBtn" class="glass"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span data-i18n="mm_settings">Pengaturan</span></button>
     <button type="button" id="mmThemeBtn" class="glass"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 12 3z"/><circle cx="7.5" cy="10.5" r="1" fill="currentColor"/><circle cx="10.5" cy="7.5" r="1" fill="currentColor"/><circle cx="14.5" cy="7.5" r="1" fill="currentColor"/></svg><span data-i18n="mm_theme">Tema</span></button>
     <button type="button" id="mmLangBtn" class="glass"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg><span data-i18n="mm_lang">Bahasa</span></button>
@@ -1482,6 +1486,9 @@ const scene=new THREE.Scene();scene.background=new THREE.Color(0x191e29);
 const renderer=new THREE.WebGLRenderer({canvas:$('#c'),antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
 renderer.localClippingEnabled=true;
+let rustudioAiSession=false,rustudioAppPaused=false,needsRender=true,lastMiniRenderTs=0;
+renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();},false);
+renderer.domElement.addEventListener('webglcontextrestored',()=>{needsRender=true;if(typeof scheduleViewportRefresh==='function')scheduleViewportRefresh(true);},false);
 const cam=new THREE.PerspectiveCamera(55,1,.1,3000);
 const hemi=new THREE.HemisphereLight(0xfff9f2,0x333c4f,.9);scene.add(hemi);
 const dl=new THREE.DirectionalLight(0xffffff,.88);dl.position.set(25,50,25);scene.add(dl);
@@ -2090,8 +2097,20 @@ brushRing.visible=false;brushRing.renderOrder=999;scene.add(brushRing);
 
 const cv={t:new THREE.Vector3(0,2.6,0),yaw:.7,pitch:.38,d:14};
 function updCam(){cam.position.set(cv.t.x+cv.d*Math.cos(cv.pitch)*Math.sin(cv.yaw),cv.t.y+cv.d*Math.sin(cv.pitch),cv.t.z+cv.d*Math.cos(cv.pitch)*Math.cos(cv.yaw));cam.lookAt(cv.t)}
-function resize(){renderer.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+function resize(){
+  const rw=Math.max(1,Math.floor(innerWidth||document.documentElement.clientWidth||1));
+  const rh=Math.max(1,Math.floor(innerHeight||document.documentElement.clientHeight||1));
+  const dpr=document.body.classList.contains('ai-mini')?Math.min(devicePixelRatio||1,1.25):Math.min(devicePixelRatio||1,1.75);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(rw,rh,false);
+  cam.aspect=rw/rh;
+  cam.updateProjectionMatrix();
+  needsRender=true;
+}
 addEventListener('resize',resize);resize();
+if(typeof ResizeObserver!=='undefined'){
+  try{new ResizeObserver(()=>{resize();render();}).observe(document.documentElement);}catch{}
+}
 
 function getSceneBox(){
   const b=new THREE.Box3();
@@ -2273,7 +2292,16 @@ function render(){
   }
   updCam();updateGizmoVisual();renderer.render(scene,cam);
 }
-(function loop(){render();requestAnimationFrame(loop)})();
+(function loop(ts){
+  requestAnimationFrame(loop);
+  if(rustudioAppPaused||document.hidden)return;
+  const isMini=document.body.classList.contains('ai-mini');
+  const animBusy=animPlaying||clothPlaying||(modelAnim&&modelAnim.playing)||(liveView&&liveView.turntable)||isReplaying;
+  if(isMini&&!needsRender&&!animBusy&&(ts-lastMiniRenderTs)<110)return;
+  needsRender=false;
+  if(isMini)lastMiniRenderTs=ts;
+  render();
+})(0);
 
 /* ---------- History & Time-Lapse Recorder ---------- */
 function recordHistory(label){
@@ -3710,7 +3738,7 @@ function sendModelToRustudio(mode){
 }
 const inRustudio=!!(window.Android&&typeof Android.sendToRustudio==='function');
 if(inRustudio){
-  ['#sendRustudioGrp','#backRustudioBtn','#sendToRustudioMenuBtn','#mmBackRustudioBtn'].forEach(sel=>{
+  ['#sendRustudioGrp','#backRustudioBtn','#miniRustudioBtn','#sendToRustudioMenuBtn','#mmBackRustudioBtn','#mmMiniRustudioBtn'].forEach(sel=>{
     const el=$(sel);if(el)el.style.display='';
   });
   $('#sendRustudioBtn').onclick=()=>sendModelToRustudio('auto');
@@ -3718,6 +3746,8 @@ if(inRustudio){
   $$('#sendRustudioMenu [data-sfmt]').forEach(btn=>btn.onclick=()=>{hideMenus();sendModelToRustudio(btn.dataset.sfmt)});
   $('#backRustudioBtn').onclick=()=>Android.closeToRustudio();
   $('#mmBackRustudioBtn').onclick=()=>Android.closeToRustudio();
+  if($('#miniRustudioBtn'))$('#miniRustudioBtn').onclick=()=>{if(Android.minimizeToMini)Android.minimizeToMini();};
+  if($('#mmMiniRustudioBtn'))$('#mmMiniRustudioBtn').onclick=()=>{closeMainMenu();if(Android.minimizeToMini)Android.minimizeToMini();};
 }
 const MN={addb:'#addm',menub:'#mainm',sendFmtBtn:'#sendRustudioMenu'};
 function hideMenus(){$$('.menu').forEach(m=>m.style.display='none')}
@@ -3740,14 +3770,38 @@ if(window.I18N)window.I18N.applyLang(window.I18N.getLang());
   if(acc)applyAccentColor(acc,true);
   if(sky)applyThemeSkyColor();else applyLighting(null,'studio');
   const startMini=new URLSearchParams(location.search).get('mini')==='1';
-  if(startMini){document.body.classList.add('ai-mini');hasEnteredEditor=true;closeOnboarding();closeMainMenu();}
+  if(startMini){document.body.classList.add('ai-mini');hasEnteredEditor=true;closeOnboarding();closeMainMenu();if(typeof window.setRustudioAiSession==='function')window.setRustudioAiSession(true);}
   else if(done){closeOnboarding();openMainMenu()}else{openOnboarding(null)}
 })();
 syncModelAnimUI();syncClothUI();syncBoneDropdown();syncClipDropdown();updatePreflightUI();connect();ui();paint();
+let _vpTimers=[];
+function scheduleViewportRefresh(refit){
+  _vpTimers.forEach(clearTimeout);_vpTimers=[];
+  const tick=()=>{
+    resize();
+    if(refit&&hasWorkspaceContent())fitCamera();
+    needsRender=true;
+    render();
+  };
+  requestAnimationFrame(tick);
+  [60,200,420].forEach(ms=>_vpTimers.push(setTimeout(tick,ms)));
+}
+window.setRustudioAiSession=function(on){
+  rustudioAiSession=!!on;
+  document.body.classList.toggle('ai-session',rustudioAiSession);
+  const lbl=$('#miniBtnLbl');if(lbl)lbl.textContent=rustudioAiSession?'Mini AI':'Mini';
+  const b=$('#backRustudioBtn');if(b)b.title=rustudioAiSession?'Kembali ke Mini Preview AI':'Kembali ke RuStudio';
+  const mb=$('#mmBackRustudioBtn');if(mb)mb.textContent=rustudioAiSession?'⊟ Mini AI':'← RuStudio';
+};
+window.setRustudioAppPaused=function(paused){
+  rustudioAppPaused=!!paused;
+  if(!paused){needsRender=true;scheduleViewportRefresh(false);}
+};
 window.setRustudioMiniMode=function(on){
-  document.body.classList.toggle('ai-mini',!!on);
-  if(on){hasEnteredEditor=true;closeOnboarding();closeMainMenu();hideMenus();}
-  setTimeout(()=>{resize();if(hasWorkspaceContent())fitCamera();render();},40);
+  const mini=!!on;
+  document.body.classList.toggle('ai-mini',mini);
+  if(mini||rustudioAiSession){hasEnteredEditor=true;closeOnboarding();closeMainMenu();hideMenus();}
+  scheduleViewportRefresh(true);
 };
 window.rustudioMcpBridge=async function(cid,rawJson){
   const setMiniSt=msg=>{try{if(window.Android&&typeof Android.setMiniStatus==='function')Android.setMiniStatus(String(msg||'AI Modeling…'));}catch{}};
@@ -3756,6 +3810,7 @@ window.rustudioMcpBridge=async function(cid,rawJson){
   try{
     const req=JSON.parse(rawJson||'{}');
     if(req.op==='run'){
+      window.setRustudioAiSession(true);
       hasEnteredEditor=true;closeOnboarding();closeMainMenu();
       if(req.action==='list_tools'){
         const list=TOOLS.map(t=>({name:t.name,desc:t.description,req:(t.inputSchema&&t.inputSchema.required)||[],params:Object.keys((t.inputSchema&&t.inputSchema.properties)||{})}));
@@ -3776,12 +3831,14 @@ window.rustudioMcpBridge=async function(cid,rawJson){
           if(typeof showHud==='function')showHud(lbl,1600);
           const r=await fn(st.args||{});
           if(geoOps.has(act))changedGeo=true;
+          needsRender=true;
           if(r&&r.__img){images.push({type:'image',data:r.__img,mimeType:'image/jpeg'});}
           else{stepResults.push({action:act,result:r});}
           if(typeof addOutput==='function')addOutput('MCP OK: '+act,'ok');
         }
         if(changedGeo){fitCamera();render();}
         paint();
+        needsRender=true;
         const content=[];
         if(stepResults.length){
           const payload=steps.length===1?stepResults[0].result:{steps:stepResults};

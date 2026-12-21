@@ -967,6 +967,7 @@ impl Editor {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::Builder::new()
                 .name("blender-mcp-run".into())
+                .stack_size(4 * 1024 * 1024)
                 .spawn(move || {
                     let res = match rustudio_core::android_ffi::blender_mcp_call(&req_str) {
                         Ok(raw) => match serde_json::from_str::<J>(&raw) {
@@ -1034,6 +1035,7 @@ impl Editor {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::Builder::new()
                 .name("blender-mcp-export".into())
+                .stack_size(4 * 1024 * 1024)
                 .spawn(move || {
                     let result = (|| -> Result<(rbx_dom_weak::WeakDom, String, String), String> {
                         let raw = rustudio_core::android_ffi::blender_mcp_call(&req_str)?;

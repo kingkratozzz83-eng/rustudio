@@ -778,7 +778,24 @@ public class RustudioActivity extends NativeActivity {
     @Override
     protected void onPause() {
         releaseHardwareMouseCapture(false);
+        if (blenderOverlay != null) {
+            try {
+                blenderOverlay.onActivityPause();
+            } catch (Throwable ignored) {
+            }
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (blenderOverlay != null) {
+            try {
+                blenderOverlay.onActivityResume();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
@@ -786,6 +803,12 @@ public class RustudioActivity extends NativeActivity {
         super.onConfigurationChanged(newConfig);
         safeNativeHardwareKeyboardChanged(hasHardwareKeyboard());
         pushWindowMetricsToNative();
+        if (blenderOverlay != null) {
+            try {
+                blenderOverlay.onConfigChanged();
+            } catch (Throwable ignored) {
+            }
+        }
         Window w = getWindow();
         View d = w != null ? w.getDecorView() : null;
         if (d != null) {
@@ -822,6 +845,12 @@ public class RustudioActivity extends NativeActivity {
         if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_COMPLETE) {
             lowMemoryFlag.set(true);
             safeNativeLowMemory();
+            if (blenderOverlay != null) {
+                try {
+                    blenderOverlay.trimMemory();
+                } catch (Throwable ignored) {
+                }
+            }
         } else if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_MODERATE) {
             ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
@@ -1904,7 +1933,11 @@ public class RustudioActivity extends NativeActivity {
                 return;
             }
             if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                boolean wasMini = blenderOverlay.isMiniMode();
                 blenderOverlay.setMiniMode(false);
+                if (wasMini && blenderOverlay.isAiSessionActive()) {
+                    showToast("Preview AI tetap aktif — tekan Mini atau Back untuk mengecilkan lagi");
+                }
                 return;
             }
             try {
@@ -1924,6 +1957,7 @@ public class RustudioActivity extends NativeActivity {
     private RbxBlenderOverlay ensureBlenderOverlayForMcp() {
         RbxBlenderOverlay existing = blenderOverlay;
         if (existing != null && existing.isShowing()) {
+            existing.setAiSessionActive(true);
             return existing;
         }
         final RbxBlenderOverlay[] holder = new RbxBlenderOverlay[1];
@@ -1935,6 +1969,7 @@ public class RustudioActivity extends NativeActivity {
                 }
                 RbxBlenderOverlay cur = blenderOverlay;
                 if (cur != null && cur.isShowing()) {
+                    cur.setAiSessionActive(true);
                     holder[0] = cur;
                     return;
                 }
@@ -1970,6 +2005,7 @@ public class RustudioActivity extends NativeActivity {
             if ("export_map".equals(req.optString("op")) && req.optBoolean("close_overlay", true)) {
                 org.json.JSONObject out = new org.json.JSONObject(res == null ? "{}" : res);
                 if (out.optBoolean("ok", false)) {
+                    overlay.setAiSessionActive(false);
                     overlay.closeAnimated(null);
                 }
             }
@@ -1983,6 +2019,7 @@ public class RustudioActivity extends NativeActivity {
         runOnUiThread(() -> {
             if ("close".equals(m)) {
                 if (blenderOverlay != null) {
+                    blenderOverlay.setAiSessionActive(false);
                     blenderOverlay.closeAnimated(null);
                 }
             } else if ("full".equals(m)) {
@@ -1993,6 +2030,7 @@ public class RustudioActivity extends NativeActivity {
                 }
             } else if ("mini".equals(m)) {
                 if (blenderOverlay != null && blenderOverlay.isShowing()) {
+                    blenderOverlay.setAiSessionActive(true);
                     blenderOverlay.setMiniMode(true);
                 } else if (!isFinishing() && !isDestroyed()) {
                     RbxBlenderOverlay overlay = new RbxBlenderOverlay(this);

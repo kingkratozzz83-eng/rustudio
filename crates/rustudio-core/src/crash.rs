@@ -260,7 +260,32 @@ extern "C" fn on_signal(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut 
                     w(b"\n\n");
                     libc::alarm(5);
                     // Not async-signal-safe; we are dying anyway.
-                    let body = format!("{}backtrace:\n{}\n", header("signal"), Backtrace::force_capture());
+                    let si_code = if !info.is_null() { (*info).si_code } else { 0 };
+                    let mut thread_name = String::new();
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
+                    {
+                        let mut buf = [0u8; 16];
+                        if libc::prctl(
+                            libc::PR_GET_NAME,
+                            buf.as_mut_ptr(),
+                            0 as libc::c_ulong,
+                            0 as libc::c_ulong,
+                            0 as libc::c_ulong,
+                        ) == 0
+                        {
+                            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                            thread_name = String::from_utf8_lossy(&buf[..end]).into_owned();
+                        }
+                    }
+                    let mut extra = format!("thread: {thread_name}\nsi_code: {si_code}\n");
+                    #[cfg(target_os = "android")]
+                    {
+                        let last_jni = crate::android_ffi::last_jni_method();
+                        if !last_jni.is_empty() {
+                            extra.push_str(&format!("last_jni: {last_jni}\n"));
+                        }
+                    }
+                    let body = format!("{}{extra}backtrace:\n{}\n", header("signal"), Backtrace::force_capture());
                     w(body.as_bytes());
                     libc::close(fd);
                     libc::alarm(0);
