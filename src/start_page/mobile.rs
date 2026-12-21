@@ -1729,19 +1729,24 @@ impl Editor {
     // ── Recent Roblox places tab ─────────────────────────────────────────────
 
     fn mobile_recent_view(&mut self, ui: &mut egui::Ui, compact: bool, todo: &mut Vec<Do>) {
-        let recent: Vec<_> = self
+        let local_files: Vec<PathBuf> = self
+            .matching_files()
+            .into_iter()
+            .filter(|p| p.exists())
+            .collect();
+        let cloud_recent: Vec<_> = self
             .cloud
             .cache
             .recent()
             .into_iter()
             .filter(|r| self.matches(&r.origin.name) || self.matches(&r.origin.experience))
             .collect();
-        if recent.is_empty() {
+        if local_files.is_empty() && cloud_recent.is_empty() {
             empty_state_card(
                 ui,
                 "clock",
                 "No recent places yet",
-                "Places you open from Roblox will appear here for one-tap access.",
+                "Places you create or open will appear here automatically for one-tap access.",
                 |ui| {
                     if action_button(ui, Vec2::new(172.0, 42.0), "layout-grid", "Browse Templates", true).clicked() {
                         self.start.mobile_tab = MobileTab::Templates;
@@ -1750,8 +1755,27 @@ impl Editor {
             );
             return;
         }
-        section_heading(ui, "Recent Places", Some(recent.len().to_string()), None);
-        self.mobile_recent_grid(ui, compact, &recent, false, todo);
+        if !local_files.is_empty() {
+            let heading = if cloud_recent.is_empty() {
+                "Recent Places"
+            } else {
+                "Local Places"
+            };
+            section_heading(ui, heading, Some(local_files.len().to_string()), None);
+            self.mobile_files_grid(ui, compact, &local_files, todo);
+            if !cloud_recent.is_empty() {
+                ui.add_space(16.0);
+            }
+        }
+        if !cloud_recent.is_empty() {
+            let heading = if local_files.is_empty() {
+                "Recent Places"
+            } else {
+                "Roblox Places"
+            };
+            section_heading(ui, heading, Some(cloud_recent.len().to_string()), None);
+            self.mobile_recent_grid(ui, compact, &cloud_recent, false, todo);
+        }
     }
 
     /// Current progressive reveal count for `key` (starts with ~3 rows so only a

@@ -621,6 +621,10 @@ impl Editor {
         if !self.game.doc.dirty() {
             return;
         }
+        #[cfg(target_os = "android")]
+        if self.autosave_local_place_for_recent(false).is_some() {
+            return;
+        }
         let doc_id = self.game.doc.id;
         let doc_rev = self.game.doc.revision;
         if self.autosave.tracked_doc_id == Some(doc_id)

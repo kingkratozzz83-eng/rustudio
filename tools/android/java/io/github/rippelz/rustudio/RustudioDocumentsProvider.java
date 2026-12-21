@@ -64,6 +64,7 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
     }
 
     private static final Section[] SECTIONS = new Section[] {
+        new Section("places", "Places"),
         new Section("addons", "Addons"),
         new Section("plugins", "Plugins"),
         new Section("autosaves", "AutoSaves"),
@@ -80,6 +81,8 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
     static File sectionDir(Context ctx, String sectionId) {
         File filesDir = ctx.getFilesDir();
         switch (sectionId) {
+            case "places":
+                return new File(filesDir, "Places");
             case "addons":
                 return new File(filesDir, "data/rustudio/addons");
             case "plugins":

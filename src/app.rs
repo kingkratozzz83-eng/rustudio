@@ -2259,6 +2259,20 @@ impl Editor {
         // A local copy of a Team Create place, or a Read-Only Team Create
         // session, saves to a local file instead of touching Roblox.
         if self.game.doc.cloud.as_ref().is_some_and(|o| o.local_copy) || self.live_team_create_read_only() {
+            #[cfg(target_os = "android")]
+            if let Some(saved) = self.autosave_local_place_for_recent(true) {
+                let name = saved
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "place.rbxl".into());
+                self.system(format!("Saved to '{}'", saved.display()));
+                self.show_mobile_toast(
+                    "device-floppy",
+                    format!("Saved {name}"),
+                    crate::mobile_ui::ActionToastTone::Success,
+                );
+                return;
+            }
             #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             return self.save_as();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -2271,11 +2285,23 @@ impl Editor {
         if self.game.doc.cloud.is_some() || self.live_team_create_ids().is_some() {
             return self.save_cloud(rustudio_account::VersionType::Saved, false);
         }
+        #[cfg(target_os = "android")]
+        if let Some(saved) = self.autosave_local_place_for_recent(true) {
+            let name = saved
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "place.rbxl".into());
+            self.system(format!("Saved to '{}'", saved.display()));
+            self.show_mobile_toast(
+                "device-floppy",
+                format!("Saved {name}"),
+                crate::mobile_ui::ActionToastTone::Success,
+            );
+            return;
+        }
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         {
-            // On web and Android, `doc.path` points to ephemeral/app-private
-            // storage (e.g. `files/imports/` or `Exports/saf_*`) that the user
-            // cannot access directly, so Save must always export via download /
+            // On web (and Android models / fallback), export via download /
             // Android's SAF document picker.
             return self.save_as();
         }
@@ -2393,6 +2419,67 @@ impl Editor {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
+    pub(crate) fn autosave_local_place_for_recent(&mut self, save_even_if_clean: bool) -> Option<PathBuf> {
+        let harness = self.harness.run.screenshot.is_some()
+            || self.harness.selftest.is_some()
+            || self.harness.run.bench.is_some()
+            || self.harness.ui_shots.is_some();
+        if harness
+            || std::env::var_os("RUSTUDIO_NO_RECENT").is_some()
+            || self.start.visible
+            || self.game.is_playing()
+            || self.game.doc.kind != DocKind::Place
+            || self.project.is_some()
+            || (self.game.doc.cloud.as_ref().is_some_and(|c| !c.local_copy) && !self.live_team_create_read_only())
+            || (self.live_team_create_ids().is_some() && !self.live_team_create_read_only())
+        {
+            return None;
+        }
+        let existing = self
+            .game
+            .doc
+            .path
+            .clone()
+            .filter(|p| !is_ephemeral_export_path(p));
+        if let Some(path) = existing.as_ref() {
+            if !self.game.doc.dirty() && path.exists() {
+                if let Some(old) = crate::studio_ui::remember_recent(&mut self.ui, path) {
+                    self.start.forget_file_preview(&old);
+                }
+                if !self.has_recent_preview(path) {
+                    self.capture_recent_preview_now(path);
+                }
+                return Some(path.clone());
+            }
+        }
+        if existing.is_none() && !self.game.doc.dirty() && !save_even_if_clean {
+            return None;
+        }
+        let target = existing.unwrap_or_else(|| allocate_local_place_path(&self.game.doc.title));
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        self.game.sync_camera_to_doc();
+        match self.with_restored_anim_pose(|ed| ed.game.doc.save_to(&target)) {
+            Ok(()) => {
+                self.autosave.on_manual_save(self.game.doc.id);
+                if let Some(old) = crate::studio_ui::remember_recent(&mut self.ui, &target) {
+                    self.start.forget_file_preview(&old);
+                }
+                self.flush_clip_scene();
+                self.save_camera_state_now();
+                self.capture_recent_preview_now(&target);
+                Some(target)
+            }
+            Err(e) => {
+                self.error(format!("Auto-save to Recent Places failed: {e}"));
+                None
+            }
+        }
+    }
+
     pub fn save_to(&mut self, p: PathBuf) {
         if self.refuse_during_play("save") {
             return;
@@ -2403,11 +2490,39 @@ impl Editor {
         match self.with_restored_anim_pose(|ed| ed.game.doc.save_to(&p)) {
             Ok(()) => {
                 #[cfg(target_os = "android")]
-                if p.to_string_lossy().contains("Exports/saf_") {
+                let android_saf_export = p.to_string_lossy().contains("Exports/saf_");
+                #[cfg(target_os = "android")]
+                if android_saf_export {
                     // Android SAF exports stage into an ephemeral dir that
                     // RustudioActivity deletes once flushed; don't leave
                     // doc.path pointing at the deleted staging folder.
                     self.game.doc.path = prev_path.filter(|old| !old.to_string_lossy().contains("Exports/saf_"));
+                    // Also keep a persistent copy in Places/ so SAF-exported
+                    // maps appear in Recent Places automatically.
+                    if self.game.doc.kind == DocKind::Place && self.project.is_none() {
+                        let local_target = self
+                            .game
+                            .doc
+                            .path
+                            .clone()
+                            .filter(|old| !is_ephemeral_export_path(old))
+                            .unwrap_or_else(|| {
+                                let stem = p
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or(&self.game.doc.title);
+                                allocate_local_place_path(stem)
+                            });
+                        if let Some(parent) = local_target.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if self.with_restored_anim_pose(|ed| ed.game.doc.save_to(&local_target)).is_ok() {
+                            if let Some(old) = crate::studio_ui::remember_recent(&mut self.ui, &local_target) {
+                                self.start.forget_file_preview(&old);
+                            }
+                            self.capture_recent_preview_now(&local_target);
+                        }
+                    }
                 }
                 #[cfg(target_os = "ios")]
                 let ios_staged_export = p.to_string_lossy().contains("rustudio_export_");
@@ -2417,6 +2532,12 @@ impl Editor {
                     // IosBridge deletes once UIDocumentPickerViewController finishes;
                     // don't leave doc.path pointing at the deleted staging folder.
                     self.game.doc.path = prev_path.filter(|old| !old.to_string_lossy().contains("rustudio_export_"));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if !is_ephemeral_export_path(&p) {
+                    if let Some(old) = crate::studio_ui::remember_recent(&mut self.ui, &p) {
+                        self.start.forget_file_preview(&old);
+                    }
                 }
                 self.autosave.on_manual_save(self.game.doc.id);
                 self.queue_file_preview(&p);
@@ -4060,6 +4181,37 @@ impl Editor {
 
     /// Asks before throwing away unsaved changes.
     pub fn request(&mut self, action: PendingAction) {
+        #[cfg(target_os = "android")]
+        if !self.start.visible
+            && self.harness.selftest.is_none()
+            && matches!(
+                action,
+                PendingAction::Close
+                    | PendingAction::Quit
+                    | PendingAction::New
+                    | PendingAction::Open(_)
+                    | PendingAction::OpenFolder
+                    | PendingAction::OpenCloud(_, _, _)
+            )
+        {
+            let is_close = matches!(action, PendingAction::Close);
+            if is_close && self.game.play.is_some() {
+                self.stop_play();
+            }
+            if let Some(saved) = self.autosave_local_place_for_recent(is_close) {
+                if is_close {
+                    let name = saved
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Place".into());
+                    self.show_mobile_toast(
+                        "device-floppy",
+                        format!("Saved {name} to Recent Places"),
+                        crate::mobile_ui::ActionToastTone::Success,
+                    );
+                }
+            }
+        }
         // On the Start Page no place is open (the background doc is only the
         // placeholder "Untitled place"): never ask to discard it.
         // A live Team Create document asks only for what the server lacks.
@@ -8093,6 +8245,86 @@ pub(crate) fn apply_insert_gui_defaults(class: &str, mut b: InstanceBuilder) -> 
     }
 
     b
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn local_places_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        rustudio_core::paths::home().join("Places")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        rustudio_core::paths::data().join("rustudio").join("Places")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+fn is_ephemeral_export_path(p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy();
+    s.contains("Exports/saf_")
+        || s.contains("rustudio_export_")
+        || s.contains("/imports/")
+        || s.contains("\\imports\\")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+fn allocate_local_place_path(title: &str) -> PathBuf {
+    let dir = local_places_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let trimmed = title.trim();
+    let stripped = if trimmed.len() >= 6 && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(".rbxlx") {
+        &trimmed[..trimmed.len() - 6]
+    } else if trimmed.len() >= 5 && trimmed[trimmed.len() - 5..].eq_ignore_ascii_case(".rbxl") {
+        &trimmed[..trimmed.len() - 5]
+    } else {
+        trimmed
+    };
+    let mut cleaned = String::with_capacity(stripped.len());
+    let mut prev_sep = false;
+    for c in stripped.trim().chars() {
+        let ch = if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+            '_'
+        } else {
+            c
+        };
+        if ch == ' ' || ch == '_' {
+            if !prev_sep && !cleaned.is_empty() {
+                cleaned.push(ch);
+                prev_sep = true;
+            }
+        } else {
+            cleaned.push(ch);
+            prev_sep = false;
+        }
+    }
+    let cleaned = cleaned.trim_matches(|c| c == ' ' || c == '_' || c == '.');
+    let base = if cleaned.is_empty()
+        || cleaned.eq_ignore_ascii_case("Untitled")
+        || cleaned.eq_ignore_ascii_case("Untitled place")
+    {
+        "My Place"
+    } else {
+        cleaned
+    };
+    let first = dir.join(format!("{base}.rbxl"));
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..=9999 {
+        let cand = dir.join(format!("{base} {n}.rbxl"));
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    dir.join(format!("{base} {ts}.rbxl"))
 }
 
 #[cfg(test)]

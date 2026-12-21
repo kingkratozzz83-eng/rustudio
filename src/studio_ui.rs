@@ -342,13 +342,17 @@ fn recent_file() -> PathBuf {
     base.join("rustudio").join("recent.txt")
 }
 
+fn is_ephemeral_recent_path(p: &str) -> bool {
+    p.contains("Exports/saf_") || p.contains("rustudio_export_")
+}
+
 fn load_recent() -> Vec<PathBuf> {
     std::fs::read_to_string(recent_file())
         .unwrap_or_default()
         .lines()
-        .filter(|l| !l.is_empty())
+        .filter(|l| !l.is_empty() && !is_ephemeral_recent_path(l))
         .map(PathBuf::from)
-        .take(10)
+        .take(25)
         .collect()
 }
 
@@ -359,10 +363,13 @@ pub fn remember_recent(ui: &mut UiState, p: &std::path::Path) -> Option<PathBuf>
     if std::env::var_os("RUSTUDIO_NO_RECENT").is_some() {
         return None;
     }
+    if is_ephemeral_recent_path(&p.to_string_lossy()) {
+        return None;
+    }
     let p = p.to_path_buf();
     ui.recent.retain(|r| *r != p);
     ui.recent.insert(0, p);
-    let evicted = (ui.recent.len() > 10).then(|| ui.recent.remove(10));
+    let evicted = (ui.recent.len() > 25).then(|| ui.recent.remove(25));
     save_recent(ui);
     evicted
 }

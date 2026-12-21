@@ -47,14 +47,25 @@ impl FileCard {
     fn new(file: &Path) -> Self {
         let metadata = file.metadata().ok();
         let exists = metadata.is_some();
-        let is_dir = metadata.is_some_and(|m| m.is_dir());
-        let name = file
-            .file_name()
-            .unwrap_or(file.as_os_str())
-            .to_string_lossy()
-            .into_owned();
+        let is_dir = metadata.as_ref().is_some_and(|m| m.is_dir());
+        let parent = file.parent().unwrap_or(Path::new(""));
+        let folder = parent.file_name().unwrap_or(parent.as_os_str()).to_string_lossy();
+        let is_local_place = !is_dir && folder == "Places";
+        let name = if is_local_place {
+            file.file_stem()
+                .unwrap_or_else(|| file.file_name().unwrap_or(file.as_os_str()))
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            file.file_name()
+                .unwrap_or(file.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        };
         let badge = if is_dir {
             "DIR".into()
+        } else if is_local_place {
+            "LOCAL".into()
         } else {
             file.extension()
                 .and_then(|ext| ext.to_str())
@@ -65,13 +76,27 @@ impl FileCard {
                 .take(5)
                 .collect()
         };
-        let parent = file.parent().unwrap_or(Path::new(""));
-        let folder = parent.file_name().unwrap_or(parent.as_os_str()).to_string_lossy();
-        let sub = match (exists, folder.is_empty()) {
-            (true, false) => folder.into_owned(),
-            (true, true) => ".".into(),
-            (false, false) => format!("Missing · {folder}"),
-            (false, true) => "Missing".into(),
+        let sub = if is_local_place {
+            if exists {
+                match metadata
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                {
+                    Some(secs) => format!("Saved {}", super::ago(super::unix_now(), secs)),
+                    None => "Local Place".into(),
+                }
+            } else {
+                "Missing · Local Place".into()
+            }
+        } else {
+            match (exists, folder.is_empty()) {
+                (true, false) => folder.into_owned(),
+                (true, true) => ".".into(),
+                (false, false) => format!("Missing · {folder}"),
+                (false, true) => "Missing".into(),
+            }
         };
         Self {
             name,
@@ -138,6 +163,35 @@ impl Editor {
         {
             self.start.preview_capture =
                 Some((PreviewTarget::Recent(file.to_owned()), self.game.doc.id, Instant::now()));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
+    pub(crate) fn has_recent_preview(&self, file: &Path) -> bool {
+        preview_path(file).is_file()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
+    pub(crate) fn capture_recent_preview_now(&mut self, file: &Path) {
+        if self.game.doc.kind != DocKind::Place
+            || !self.harness.plain()
+            || std::env::var_os("RUSTUDIO_NO_RECENT").is_some()
+        {
+            return;
+        }
+        let Some((w, h, rgba)) = self
+            .game
+            .renderer
+            .as_ref()
+            .zip(self.game.render_state.as_ref())
+            .and_then(|(r, rs)| r.read_frame(rs))
+        else {
+            return;
+        };
+        if let Ok(Some(path)) = save_preview(file, w, h, rgba) {
+            self.start.local_thumbs.remove(&path);
         }
     }
 

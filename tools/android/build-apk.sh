@@ -94,6 +94,9 @@ if [ -f "$BUILD_NUM_FILE" ]; then
     BUILD_NUM=$(tr -dc '0-9' < "$BUILD_NUM_FILE")
     BUILD_NUM="${BUILD_NUM:-1}"
 fi
+if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
+    BUILD_NUM=$(( BUILD_NUM + GITHUB_RUN_NUMBER ))
+fi
 VERSION_CODE="${ANDROID_VERSION_CODE:-$(( ${V_MAJ:-0} * 10000000 + ${V_MIN:-0} * 100000 + ${V_PAT:-0} * 1000 + ${BUILD_NUM:-1} ))}"
 echo "==> Android version: $VERSION (versionCode=$VERSION_CODE, build=$BUILD_NUM)"
 
@@ -253,7 +256,9 @@ KS_PASS="${ANDROID_KEYSTORE_PASS:-android}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
 KEY_PASS="${ANDROID_KEY_PASS:-android}"
 
-if [ ! -f "$KEYSTORE" ]; then
+if [ -n "${ANDROID_KEYSTORE:-}" ] && [ -f "$ANDROID_KEYSTORE" ]; then
+    echo "==> Signing APK with persistent release keystore (alias=$KEY_ALIAS)"
+elif [ ! -f "$KEYSTORE" ]; then
     mkdir -p "$(dirname "$KEYSTORE")"
     echo "==> Generating debug keystore at $KEYSTORE"
     keytool -genkeypair -v \
@@ -265,6 +270,8 @@ if [ ! -f "$KEYSTORE" ]; then
         -keysize 2048 \
         -validity 10000 \
         -dname "CN=Rustudio Debug,O=Rustudio,C=US" >/dev/null 2>&1
+else
+    echo "==> Signing APK with debug keystore at $KEYSTORE (alias=$KEY_ALIAS)"
 fi
 
 FINAL_APK="$OUT/rustudio-${VERSION}-${OUT_SUFFIX}.apk"
@@ -276,6 +283,6 @@ FINAL_APK="$OUT/rustudio-${VERSION}-${OUT_SUFFIX}.apk"
     --out "$FINAL_APK" \
     "$ALIGNED_APK"
 
-"$BUILD_TOOLS/apksigner" verify "$FINAL_APK"
+"$BUILD_TOOLS/apksigner" verify --print-certs "$FINAL_APK"
 
 echo "$FINAL_APK"
