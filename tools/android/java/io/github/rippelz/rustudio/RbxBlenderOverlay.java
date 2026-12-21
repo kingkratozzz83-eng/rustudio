@@ -92,6 +92,8 @@ public class RbxBlenderOverlay {
     private FrameLayout root;
     private LinearLayout miniBar;
     private TextView miniStatusTv;
+    private LinearLayout fullAiReturnBar;
+    private TextView fullAiStatusTv;
     private WebView w;
     private FrameLayout floatWin;
     private WebView floatWeb;
@@ -133,11 +135,20 @@ public class RbxBlenderOverlay {
     public void setAiSessionActive(boolean active) {
         this.aiSessionActive = active;
         activity.runOnUiThread(() -> {
+            updateFullAiReturnBar();
             if (!closing && !cleaned && w != null) {
                 boolean eff = isAiSessionActive();
                 w.evaluateJavascript("if(window.setRustudioAiSession)window.setRustudioAiSession(" + eff + ");", null);
             }
         });
+    }
+
+    private void updateFullAiReturnBar() {
+        if (fullAiReturnBar == null) return;
+        fullAiReturnBar.setVisibility(!miniMode && isAiSessionActive() ? View.VISIBLE : View.GONE);
+        if (!miniMode && isAiSessionActive()) {
+            fullAiReturnBar.bringToFront();
+        }
     }
 
     public void onActivityPause() {
@@ -365,7 +376,11 @@ public class RbxBlenderOverlay {
         miniStatusTv.setEllipsize(TextUtils.TruncateAt.END);
         miniBar.addView(miniStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        miniBar.addView(makeWinBtn("⤢", Color.argb(110, 56, 189, 248), v -> setMiniMode(false)));
+        TextView expandBtn = makeWinBtn("⤢", Color.argb(110, 56, 189, 248), v -> setMiniMode(false));
+        LinearLayout.LayoutParams elp = (LinearLayout.LayoutParams) expandBtn.getLayoutParams();
+        elp.leftMargin = dp(8);
+        expandBtn.setLayoutParams(elp);
+        miniBar.addView(expandBtn);
         miniBar.addView(makeWinBtn("✕", Color.argb(155, 239, 68, 68), v -> {
             if (inFlightMcpCalls.get() > 0) {
                 long now = SystemClock.uptimeMillis();
@@ -444,6 +459,56 @@ public class RbxBlenderOverlay {
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Permanent native top-center pill in Fullscreen mode while AI is active
+        // so users can always jump back to the floating Mini Preview window.
+        fullAiReturnBar = new LinearLayout(activity);
+        fullAiReturnBar.setOrientation(LinearLayout.HORIZONTAL);
+        fullAiReturnBar.setGravity(Gravity.CENTER_VERTICAL);
+        fullAiReturnBar.setPadding(dp(10), dp(5), dp(6), dp(5));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor("#E6141B2D"));
+        pillBg.setCornerRadius(dp(99));
+        pillBg.setStroke(Math.max(1, dp(1)), Color.parseColor("#34D399"));
+        fullAiReturnBar.setBackground(pillBg);
+        fullAiReturnBar.setElevation(dp(16));
+
+        View fdot = new View(activity);
+        GradientDrawable fdotBg = new GradientDrawable();
+        fdotBg.setShape(GradientDrawable.OVAL);
+        fdotBg.setColor(Color.parseColor("#34D399"));
+        fdot.setBackground(fdotBg);
+        LinearLayout.LayoutParams fdlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        fdlp.rightMargin = dp(6);
+        fullAiReturnBar.addView(fdot, fdlp);
+
+        fullAiStatusTv = new TextView(activity);
+        fullAiStatusTv.setText("AI Modeling…");
+        fullAiStatusTv.setTextColor(Color.parseColor("#ECFDF5"));
+        fullAiStatusTv.setTextSize(11);
+        fullAiStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
+        fullAiStatusTv.setSingleLine(true);
+        fullAiStatusTv.setEllipsize(TextUtils.TruncateAt.END);
+        fullAiStatusTv.setMaxWidth(dp(150));
+        fullAiReturnBar.addView(fullAiStatusTv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView miniBackBtn = makeWinBtn("⊟ Mini", Color.argb(215, 16, 185, 129), v -> setMiniMode(true));
+        LinearLayout.LayoutParams mlp = (LinearLayout.LayoutParams) miniBackBtn.getLayoutParams();
+        mlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        mlp.height = dp(24);
+        mlp.leftMargin = dp(8);
+        miniBackBtn.setPadding(dp(9), 0, dp(9), 0);
+        miniBackBtn.setLayoutParams(mlp);
+        fullAiReturnBar.addView(miniBackBtn);
+
+        FrameLayout.LayoutParams flpBar = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        flpBar.topMargin = dp(8);
+        fullAiReturnBar.setVisibility(View.GONE);
+        root.addView(fullAiReturnBar, flpBar);
+
         dialog.setOnDismissListener(d -> cleanupResources(false));
 
         applyWindowMode(startMini);
@@ -521,6 +586,7 @@ public class RbxBlenderOverlay {
             w.requestLayout();
             w.invalidate();
         }
+        updateFullAiReturnBar();
     }
 
     public void setMiniMode(boolean mini) {
@@ -545,9 +611,13 @@ public class RbxBlenderOverlay {
     }
 
     public void setMiniStatus(String text) {
+        final String label = (text == null || text.isEmpty()) ? "AI Modeling…" : text;
         activity.runOnUiThread(() -> {
             if (miniStatusTv != null) {
-                miniStatusTv.setText(text == null || text.isEmpty() ? "AI Modeling…" : text);
+                miniStatusTv.setText(label);
+            }
+            if (fullAiStatusTv != null) {
+                fullAiStatusTv.setText(label);
             }
         });
     }
@@ -565,6 +635,7 @@ public class RbxBlenderOverlay {
                 + "if(window.rustudioMcpBridge){window.rustudioMcpBridge(" + id + "," + JSONObject.quote(reqJson) + ");}"
                 + "else if(window.Android&&Android.replyBridge){Android.replyBridge(" + id + ",'{\"ok\":false,\"error\":\"bridge JS belum siap\"}');}";
         activity.runOnUiThread(() -> {
+            updateFullAiReturnBar();
             if (w != null && !closing && !cleaned) {
                 w.evaluateJavascript(js, null);
             } else {
@@ -651,6 +722,8 @@ public class RbxBlenderOverlay {
             try { root.removeAllViews(); } catch (Throwable ignored) { }
             root = null;
         }
+        fullAiReturnBar = null;
+        fullAiStatusTv = null;
         if (dismissDialog && dialog != null) {
             try {
                 if (dialog.isShowing()) {

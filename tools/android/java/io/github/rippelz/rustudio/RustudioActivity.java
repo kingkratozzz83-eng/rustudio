@@ -1933,11 +1933,11 @@ public class RustudioActivity extends NativeActivity {
                 return;
             }
             if (blenderOverlay != null && blenderOverlay.isShowing()) {
-                boolean wasMini = blenderOverlay.isMiniMode();
-                blenderOverlay.setMiniMode(false);
-                if (wasMini && blenderOverlay.isAiSessionActive()) {
-                    showToast("Preview AI tetap aktif — tekan Mini atau Back untuk mengecilkan lagi");
+                if (blenderOverlay.isMiniMode() && blenderOverlay.isAiSessionActive()) {
+                    showToast("AI sedang modeling di Mini Preview — ketuk ⤢ di jendela Mini untuk layar penuh");
+                    return;
                 }
+                blenderOverlay.setMiniMode(false);
                 return;
             }
             try {

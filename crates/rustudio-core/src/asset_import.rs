@@ -649,6 +649,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
         metal_tex: Option<String>,
         emissive_tex: Option<String>,
         emissive_factor: [f32; 3],
+        double_sided: bool,
     }
 
     let mut out_prims: Vec<PrimOut> = Vec::new();
@@ -766,6 +767,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                         let mut material: Option<u32> = None;
                         let mut alpha = 1.0f32;
                         let mut alpha_mode = 0u32;
+                        let mut double_sided = false;
                         let mut base_tex = None;
                         let mut normal_tex = None;
                         let mut rough_tex = None;
@@ -829,6 +831,10 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                                     Some("BLEND") | Some("MASK") => 1,
                                     _ => 0,
                                 };
+                                double_sided = mat
+                                    .get("doubleSided")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
                                 material = mat
                                     .get("extras")
                                     .and_then(|e| e.get("robloxMaterial"))
@@ -863,6 +869,7 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
                             metal_tex,
                             emissive_tex,
                             emissive_factor,
+                            double_sided,
                         });
                     }
                 }
@@ -911,6 +918,9 @@ fn import_gltf_dom(stem: &str, bytes: &[u8], src: SiblingSource<'_>) -> Result<W
         let mut builder = mesh_part_builder(&p.name, &mesh_uri, direct_tex, centre, size, p.color, 1.0 - p.alpha);
         if let Some(mat_id) = p.material {
             builder = builder.with_property("Material", Variant::Enum(Enum::from_u32(mat_id)));
+        }
+        if p.double_sided {
+            builder = builder.with_property("DoubleSided", Variant::Bool(true));
         }
         let part_ref = dom.insert(container, builder);
         if needs_sa {

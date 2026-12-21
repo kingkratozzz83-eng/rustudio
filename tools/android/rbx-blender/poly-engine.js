@@ -177,25 +177,25 @@
     for (let y = 0; y < S; y++) {
       raw[y * stride] = 0; // filter None
       for (let x = 0; x < S; x++) {
-        // Subtle beveled circular Roblox stud (light neutral base ~240 so COLOR_0 stays vibrant)
+        // Bright neutral beveled circular Roblox stud (base 252 so COLOR_0 stays vibrant!)
         const u = (x + 0.5) / S - 0.5;
         const v = (y + 0.5) / S - 0.5;
         const r = Math.hypot(u, v);
-        let lum = 240;
+        let lum = 252;
         // Edge seam darkening (1 stud grid feel)
         const edgeDist = Math.min(x, y, S - 1 - x, S - 1 - y);
-        if (edgeDist < 1) lum -= 14;
-        else if (edgeDist < 2) lum -= 5;
+        if (edgeDist < 1) lum -= 9;
+        else if (edgeDist < 2) lum -= 4;
         // Raised circular stud boss
         if (r > 0.25 && r < 0.345) {
           const dir = (-u * 0.72 - v * 0.69) / Math.max(1e-4, r);
           const ring = 1 - Math.abs(r - 0.298) / 0.047;
-          lum += Math.round(dir * 26 * clamp(ring, 0, 1) - 10 * clamp(ring, 0, 1));
+          lum += Math.round(dir * 16 * clamp(ring, 0, 1) - 6 * clamp(ring, 0, 1));
         } else if (r <= 0.25) {
           const inner = 1 - r / 0.25;
-          lum += Math.round(7 + inner * 6);
+          lum += Math.round(3 + inner * 3);
         }
-        lum = clamp(lum, 185, 255);
+        lum = clamp(lum, 228, 255);
         const o = y * stride + 1 + x * 4;
         raw[o] = lum;
         raw[o + 1] = lum;
@@ -312,12 +312,47 @@
     return obj;
   }
 
+  // ---------- Winding Order Guard (fixes inside-out / transparent backface culling) ----------
+  function computeSignedVolume(pos, idx) {
+    if (!pos || !idx || idx.length < 3 || pos.length < 3) return 0;
+    const ox = pos[0], oy = pos[1], oz = pos[2];
+    let vol6 = 0;
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia] - ox, ay = pos[ia + 1] - oy, az = pos[ia + 2] - oz;
+      const bx = pos[ib] - ox, by = pos[ib + 1] - oy, bz = pos[ib + 2] - oz;
+      const cx = pos[ic] - ox, cy = pos[ic + 1] - oy, cz = pos[ic + 2] - oz;
+      vol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    }
+    return vol6 / 6;
+  }
+
+  function flipIndices(idx) {
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const tmp = idx[t + 1];
+      idx[t + 1] = idx[t + 2];
+      idx[t + 2] = tmp;
+    }
+    return idx;
+  }
+
+  function ensureOutwardWinding(obj) {
+    if (!obj || obj.doubleSided || !obj.positions || !obj.indices) return false;
+    const vol = computeSignedVolume(obj.positions, obj.indices);
+    if (vol < -1e-6) {
+      flipIndices(obj.indices);
+      return true;
+    }
+    return false;
+  }
+
   function buildPolyObject(meta, posArr, colArr, idxArr) {
     const obj = {
       name: safeName(meta.name, 'Part'),
       group: safeName(meta.group, 'Body'),
       material: normalizeMatName(meta.material),
       studded: !!meta.studded,
+      doubleSided: !!(meta.double_sided || meta.doubleSided),
       flatShaded: meta.flat_shaded !== undefined ? !!meta.flat_shaded : (meta.flatShaded !== undefined ? !!meta.flatShaded : true),
       positions: posArr instanceof Float32Array ? posArr : new Float32Array(posArr),
       normals: new Float32Array(posArr.length),
@@ -325,6 +360,7 @@
       colors: colArr instanceof Float32Array ? colArr : new Float32Array(colArr),
       indices: idxArr instanceof Uint32Array ? idxArr : new Uint32Array(idxArr),
     };
+    ensureOutwardWinding(obj);
     return computeNormalsAndUVs(obj);
   }
 
@@ -334,6 +370,7 @@
       group: obj.group,
       material: obj.material,
       studded: obj.studded,
+      doubleSided: !!obj.doubleSided,
       flatShaded: obj.flatShaded,
       positions: new Float32Array(obj.positions),
       normals: new Float32Array(obj.normals),
@@ -379,6 +416,7 @@
       p[i + 1] = y + piv[1] + tr[1];
       p[i + 2] = z + piv[2] + tr[2];
     }
+    if ((sc[0] * sc[1] * sc[2]) < 0) flipIndices(obj.indices);
     return computeNormalsAndUVs(obj);
   }
 
@@ -403,6 +441,7 @@
       tris: (obj.indices.length / 3) | 0,
       material: obj.material,
       studded: obj.studded,
+      double_sided: !!obj.doubleSided,
       flat_shaded: obj.flatShaded,
       center: b.center.map(n => +n.toFixed(2)),
       size: b.size.map(n => +n.toFixed(2)),
@@ -490,7 +529,7 @@
       for (let k = 0; k < sides; k++) {
         const kn = (k + 1) % sides;
         const a = a0 + k, b = a0 + kn, c = b0 + kn, d = b0 + k;
-        idx.push(a, c, b, a, d, c);
+        idx.push(a, b, c, a, c, d);
       }
     }
 
@@ -500,7 +539,7 @@
       pos.push(pts[0][0], pts[0][1], pts[0][2]);
       col.push(sc[0], sc[1], sc[2]);
       for (let k = 0; k < sides; k++) {
-        idx.push(c0, k, (k + 1) % sides);
+        idx.push(c0, (k + 1) % sides, k);
       }
     }
     if (capEnd) {
@@ -511,7 +550,7 @@
       col.push(sc[0], sc[1], sc[2]);
       const base = last * sides;
       for (let k = 0; k < sides; k++) {
-        idx.push(c1, base + ((k + 1) % sides), base + k);
+        idx.push(c1, base + k, base + ((k + 1) % sides));
       }
     }
 
@@ -646,7 +685,7 @@
         for (let j = 0; j < vSeg; j++) {
           const jnx = (j + 1) % vSeg;
           const a = i * vSeg + j, b = inx * vSeg + j, c = inx * vSeg + jnx, d = i * vSeg + jnx;
-          idx.push(a, b, c, a, c, d);
+          idx.push(a, c, b, a, d, c);
         }
       }
       obj = buildPolyObject(opts, pos, col, idx);
@@ -682,7 +721,7 @@
       const bend = (opts.bend_deg !== undefined ? +opts.bend_deg : 22) * DEG;
       obj = createLoft({
         name: opts.name, group: opts.group, material: opts.material,
-        studded: opts.studded, flat_shaded: opts.flat_shaded, sides: 4,
+        studded: opts.studded, double_sided: opts.double_sided, flat_shaded: opts.flat_shaded, sides: 4,
         sections: [
           { pos: [0, 0, 0], rx: sx * 0.5, ry: szz * 0.5, rot: 45, color: colBot },
           { pos: [0, sy * 0.42, Math.sin(bend) * sy * 0.25], rx: sx * 0.4, ry: szz * 0.32, rot: 45, color: colBase },
@@ -690,9 +729,72 @@
           { pos: [0, sy, Math.sin(bend) * sy * 1.0], rx: 0.012, ry: 0.012, rot: 45, color: colTop },
         ],
       });
+    } else if (shape === 'ear') {
+      const colInner = opts.color_inner ? parseColor(opts.color_inner, [0.9, 0.22, 0.28]) : [0.9, 0.22, 0.28];
+      const outer = createLoft({
+        name: opts.name, group: opts.group, material: opts.material,
+        studded: opts.studded, double_sided: opts.double_sided, flat_shaded: opts.flat_shaded, sides: 4,
+        sections: [
+          { pos: [0, 0, 0], rx: sx * 0.5, ry: szz * 0.5, rot: 45, color: colBot },
+          { pos: [0, sy * 0.52, szz * 0.08], rx: sx * 0.36, ry: szz * 0.34, rot: 45, color: colBase },
+          { pos: [0, sy, szz * 0.16], rx: 0.025, ry: 0.025, rot: 45, color: colTop },
+        ],
+      });
+      const inner = createLoft({
+        name: (opts.name || 'Ear') + '_Inner', group: opts.group, material: opts.material,
+        studded: false, double_sided: opts.double_sided, flat_shaded: opts.flat_shaded, sides: 4,
+        sections: [
+          { pos: [0, sy * 0.12, szz * 0.22], rx: sx * 0.27, ry: szz * 0.22, rot: 45, color: colInner },
+          { pos: [0, sy * 0.50, szz * 0.25], rx: sx * 0.18, ry: szz * 0.14, rot: 45, color: colInner },
+          { pos: [0, sy * 0.80, szz * 0.26], rx: 0.018, ry: 0.018, rot: 45, color: colInner },
+        ],
+      });
+      obj = mergeObjects([outer, inner], opts.name, opts.group);
+      obj.material = normalizeMatName(opts.material);
+      obj.studded = !!opts.studded;
+      obj.doubleSided = !!(opts.double_sided || opts.doubleSided);
+    } else if (shape === 'ruff' || shape === 'spike_ring') {
+      const count = clamp(Math.round(opts.count || 8), 4, 20);
+      const rad = opts.radius !== undefined ? Math.max(0.05, +opts.radius) : Math.max(0.15, sx * 0.45);
+      const spLen = Math.max(0.1, +(opts.spike_len !== undefined ? opts.spike_len : sy));
+      const spW = Math.max(0.08, rad * (2.6 / count) * 1.45);
+      const spD = Math.max(0.08, szz * 0.35);
+      const tilt = opts.tilt_deg !== undefined ? +opts.tilt_deg : 42;
+      const tipCol = opts.color_tip ? parseColor(opts.color_tip, colTop) : colTop;
+      const tufts = [];
+      for (let i = 0; i < count; i++) {
+        const angDeg = (i / count) * 360;
+        const angRad = angDeg * DEG;
+        const t = createPrimitive({
+          name: 't_' + i, group: opts.group, shape: 'fur_tuft',
+          size: [spW, spLen, spD],
+          color: colBase, color_top: tipCol, color_bottom: colBot,
+          bend_deg: 24,
+          rot: [tilt, angDeg, 0],
+          pos: [Math.sin(angRad) * rad, 0, Math.cos(angRad) * rad],
+          material: opts.material, studded: opts.studded, flat_shaded: opts.flat_shaded,
+        });
+        tufts.push(t);
+      }
+      obj = mergeObjects(tufts, opts.name, opts.group);
+      obj.material = normalizeMatName(opts.material);
+      obj.studded = !!opts.studded;
+      obj.doubleSided = !!(opts.double_sided || opts.doubleSided);
+    } else if (shape === 'eye_emblem') {
+      const matName = opts.material || 'Neon';
+      obj = createLoft({
+        name: opts.name, group: opts.group, material: matName,
+        studded: false, double_sided: opts.double_sided, flat_shaded: true, sides: 4,
+        sections: [
+          { pos: [0, 0, -szz * 0.5], rx: 0.012, ry: 0.012, rot: 45, color: colBot },
+          { pos: [0, 0, 0], rx: sx * 0.5, ry: sy * 0.5, rot: 45, color: colBase },
+          { pos: [0, 0, szz * 0.5], rx: 0.012, ry: 0.012, rot: 45, color: colTop },
+        ],
+      });
     } else {
       throw new Error('Shape primitif tidak dikenal: ' + shape);
     }
+    if (opts.double_sided !== undefined) obj.doubleSided = !!opts.double_sided;
 
     if (opts.bend_deg && shape !== 'claw' && shape !== 'fur_tuft') {
       bendObject(obj, opts.bend_axis || 'y', opts.bend_toward || 'z', +opts.bend_deg);
@@ -878,63 +980,319 @@
     return computeNormalsAndUVs(obj);
   }
 
-  // Crisp per-vertex/per-face color zone painter (supports flame zig-zag markings!)
+  // Crisp per-face / per-vertex color zone painter (supports sharp flame zig-zag markings & gradients!)
   function paintZones(obj, zones) {
     if (!Array.isArray(zones) || !zones.length) return obj;
-    // Expand flat triangles so sharp zone edges stay crisp along triangles
-    const p = obj.positions, c = obj.colors;
+    if (zones.some(z => z && z.split_boundary)) {
+      subdivideObject(obj, 1);
+    }
+    const p = obj.positions, c = obj.colors, idx = obj.indices;
     const vCount = (p.length / 3) | 0;
+    const triCount = (idx.length / 3) | 0;
+
+    function testZone(z, x, y, zc) {
+      const type = String(z.type || 'solid').toLowerCase();
+      if (type === 'solid') return true;
+      if (type === 'sphere') {
+        const ctr = v3(z.center);
+        const r = Math.max(0.01, +z.radius || 0.5);
+        return Math.hypot(x - ctr[0], y - ctr[1], zc - ctr[2]) <= r;
+      }
+      if (type === 'box') {
+        const mn = v3(z.min, [-1e9, -1e9, -1e9]), mx = v3(z.max, [1e9, 1e9, 1e9]);
+        return x >= mn[0] && x <= mx[0] && y >= mn[1] && y <= mx[1] && zc >= mn[2] && zc <= mx[2];
+      }
+      if (type === 'plane') {
+        const ai = axisIndex(z.axis || 'y');
+        const zi = axisIndex(z.zigzag_axis || (ai === 1 ? 'x' : 'y'));
+        const pt = [x, y, zc];
+        const zAmp = +z.zigzag_amp || 0;
+        const zFreq = +z.zigzag_freq || 3.0;
+        const val = pt[ai] + (zAmp ? Math.sin(pt[zi] * zFreq) * zAmp : 0);
+        const hasMin = z.min !== undefined, hasMax = z.max !== undefined;
+        return (!hasMin || val >= +z.min) && (!hasMax || val <= +z.max);
+      }
+      if (type === 'stripe') {
+        const ai = axisIndex(z.axis || 'y');
+        const pt = [x, y, zc];
+        const pos = +z.pos || 0, hw = (+z.width || 0.3) * 0.5;
+        return Math.abs(pt[ai] - pos) <= hw;
+      }
+      return false;
+    }
+
     for (let zIdx = 0; zIdx < zones.length; zIdx++) {
       const z = zones[zIdx];
       if (!z) continue;
-      const col = parseColor(z.color, [1, 1, 1]);
       const type = String(z.type || 'solid').toLowerCase();
-      if (type === 'solid') {
-        for (let i = 0; i < vCount; i++) { c[i*3]=col[0]; c[i*3+1]=col[1]; c[i*3+2]=col[2]; }
+      if (type === 'gradient') {
+        const ai = axisIndex(z.axis || 'y');
+        const b = getObjectBounds(obj);
+        const mn = z.min !== undefined ? +z.min : (b ? b.min[ai] : 0);
+        const mx = z.max !== undefined ? +z.max : (b ? b.max[ai] : 1);
+        const span = Math.max(1e-4, mx - mn);
+        const c0 = parseColor(z.color_start || z.color_bottom || z.color, [1, 1, 1]);
+        const c1 = parseColor(z.color_end || z.color_top || z.color, [1, 0.2, 0.2]);
+        for (let i = 0; i < vCount; i++) {
+          const i3 = i * 3;
+          const t = clamp((p[i3 + ai] - mn) / span, 0, 1);
+          c[i3] = lerp(c0[0], c1[0], t);
+          c[i3 + 1] = lerp(c0[1], c1[1], t);
+          c[i3 + 2] = lerp(c0[2], c1[2], t);
+        }
+        continue;
+      }
+      const col = parseColor(z.color, [1, 1, 1]);
+      const crisp = obj.flatShaded && z.crisp !== false && !(type === 'sphere' && (+z.falloff || 0) > 0);
+      if (crisp) {
+        for (let t = 0; t < triCount; t++) {
+          const ia = idx[t * 3] * 3, ib = idx[t * 3 + 1] * 3, ic = idx[t * 3 + 2] * 3;
+          const mx = (p[ia] + p[ib] + p[ic]) / 3;
+          const my = (p[ia + 1] + p[ib + 1] + p[ic + 1]) / 3;
+          const mz = (p[ia + 2] + p[ib + 2] + p[ic + 2]) / 3;
+          if (testZone(z, mx, my, mz)) {
+            c[ia] = col[0]; c[ia + 1] = col[1]; c[ia + 2] = col[2];
+            c[ib] = col[0]; c[ib + 1] = col[1]; c[ib + 2] = col[2];
+            c[ic] = col[0]; c[ic + 1] = col[1]; c[ic + 2] = col[2];
+          }
+        }
       } else if (type === 'sphere') {
         const ctr = v3(z.center);
         const r = Math.max(0.01, +z.radius || 0.5);
         const fall = clamp(+z.falloff || 0, 0, 1);
         for (let i = 0; i < vCount; i++) {
           const i3 = i * 3;
-          const d = Math.hypot(p[i3]-ctr[0], p[i3+1]-ctr[1], p[i3+2]-ctr[2]);
+          const d = Math.hypot(p[i3] - ctr[0], p[i3 + 1] - ctr[1], p[i3 + 2] - ctr[2]);
           if (d <= r) {
             const w = fall > 0 ? clamp(1 - (d - r * (1 - fall)) / Math.max(1e-4, r * fall), 0, 1) : 1;
-            c[i3] = lerp(c[i3], col[0], w); c[i3+1] = lerp(c[i3+1], col[1], w); c[i3+2] = lerp(c[i3+2], col[2], w);
+            c[i3] = lerp(c[i3], col[0], w); c[i3 + 1] = lerp(c[i3 + 1], col[1], w); c[i3 + 2] = lerp(c[i3 + 2], col[2], w);
           }
         }
-      } else if (type === 'box') {
-        const mn = v3(z.min, [-1e9, -1e9, -1e9]), mx = v3(z.max, [1e9, 1e9, 1e9]);
+      } else {
         for (let i = 0; i < vCount; i++) {
           const i3 = i * 3;
-          if (p[i3]>=mn[0] && p[i3]<=mx[0] && p[i3+1]>=mn[1] && p[i3+1]<=mx[1] && p[i3+2]>=mn[2] && p[i3+2]<=mx[2]) {
-            c[i3]=col[0]; c[i3+1]=col[1]; c[i3+2]=col[2];
+          if (testZone(z, p[i3], p[i3 + 1], p[i3 + 2])) {
+            c[i3] = col[0]; c[i3 + 1] = col[1]; c[i3 + 2] = col[2];
           }
-        }
-      } else if (type === 'plane') {
-        const ai = axisIndex(z.axis || 'y');
-        const zi = axisIndex(z.zigzag_axis || (ai === 1 ? 'x' : 'y'));
-        const zAmp = +z.zigzag_amp || 0;
-        const zFreq = +z.zigzag_freq || 3.0;
-        const hasMin = z.min !== undefined, hasMax = z.max !== undefined;
-        for (let i = 0; i < vCount; i++) {
-          const i3 = i * 3;
-          const zz = zAmp ? Math.sin(p[i3 + zi] * zFreq) * zAmp : 0;
-          const val = p[i3 + ai] + zz;
-          if ((!hasMin || val >= +z.min) && (!hasMax || val <= +z.max)) {
-            c[i3]=col[0]; c[i3+1]=col[1]; c[i3+2]=col[2];
-          }
-        }
-      } else if (type === 'stripe') {
-        const ai = axisIndex(z.axis || 'y');
-        const pos = +z.pos || 0, hw = (+z.width || 0.3) * 0.5;
-        for (let i = 0; i < vCount; i++) {
-          const i3 = i * 3;
-          if (Math.abs(p[i3 + ai] - pos) <= hw) { c[i3]=col[0]; c[i3+1]=col[1]; c[i3+2]=col[2]; }
         }
       }
     }
     return obj;
+  }
+
+  // ---------- Meshy-AI Style Topology Operators (Welded for Flat-Shaded Meshes) ----------
+  function weldVerticesMap(pos) {
+    const vCount = (pos.length / 3) | 0;
+    const keyToGroup = new Map();
+    const groups = [];
+    const vertGroup = new Int32Array(vCount);
+    for (let i = 0; i < vCount; i++) {
+      const i3 = i * 3;
+      const k = Math.round(pos[i3] * 10000) + ',' + Math.round(pos[i3 + 1] * 10000) + ',' + Math.round(pos[i3 + 2] * 10000);
+      let gid = keyToGroup.get(k);
+      if (gid === undefined) {
+        gid = groups.length;
+        keyToGroup.set(k, gid);
+        groups.push([i]);
+      } else {
+        groups[gid].push(i);
+      }
+      vertGroup[i] = gid;
+    }
+    return { groups, vertGroup };
+  }
+
+  function smoothTopologyObject(obj, iterations, strength, pullNormal) {
+    const iters = clamp(Math.round(iterations || 2), 1, 5);
+    const lam = clamp(+strength || 0.35, 0.05, 0.6);
+    const mu = -lam * 1.03;
+    const { groups, vertGroup } = weldVerticesMap(obj.positions);
+    const gCount = groups.length;
+    if (gCount < 4) return obj;
+    const adj = Array.from({ length: gCount }, () => new Set());
+    const idx = obj.indices;
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const a = vertGroup[idx[t]], b = vertGroup[idx[t + 1]], d = vertGroup[idx[t + 2]];
+      if (a !== b) { adj[a].add(b); adj[b].add(a); }
+      if (b !== d) { adj[b].add(d); adj[d].add(b); }
+      if (d !== a) { adj[d].add(a); adj[a].add(d); }
+    }
+    const gPos = new Float32Array(gCount * 3);
+    const tmp = new Float32Array(gCount * 3);
+    for (let g = 0; g < gCount; g++) {
+      const vi = groups[g][0] * 3;
+      gPos[g * 3] = obj.positions[vi]; gPos[g * 3 + 1] = obj.positions[vi + 1]; gPos[g * 3 + 2] = obj.positions[vi + 2];
+    }
+    const stepPass = factor => {
+      for (let g = 0; g < gCount; g++) {
+        const nb = adj[g];
+        if (!nb.size) { tmp[g*3]=gPos[g*3]; tmp[g*3+1]=gPos[g*3+1]; tmp[g*3+2]=gPos[g*3+2]; continue; }
+        let sx = 0, sy = 0, sz = 0;
+        for (const n of nb) { sx += gPos[n*3]; sy += gPos[n*3+1]; sz += gPos[n*3+2]; }
+        const inv = 1 / nb.size;
+        tmp[g*3] = gPos[g*3] + (sx * inv - gPos[g*3]) * factor;
+        tmp[g*3+1] = gPos[g*3+1] + (sy * inv - gPos[g*3+1]) * factor;
+        tmp[g*3+2] = gPos[g*3+2] + (sz * inv - gPos[g*3+2]) * factor;
+      }
+      gPos.set(tmp);
+    };
+    for (let it = 0; it < iters; it++) {
+      stepPass(lam);
+      if (!pullNormal) stepPass(mu);
+    }
+    for (let g = 0; g < gCount; g++) {
+      const x = gPos[g*3], y = gPos[g*3+1], z = gPos[g*3+2];
+      for (const vi of groups[g]) {
+        obj.positions[vi*3] = x; obj.positions[vi*3+1] = y; obj.positions[vi*3+2] = z;
+      }
+    }
+    ensureOutwardWinding(obj);
+    return computeNormalsAndUVs(obj);
+  }
+
+  function bevelObject(obj, amount) {
+    const amt = clamp(+amount || 0.08, 0.01, 0.35);
+    const triCount = (obj.indices.length / 3) | 0;
+    if (triCount * 4 <= MAX_OBJECT_TRIS) {
+      subdivideObject(obj, 1);
+    }
+    return smoothTopologyObject(obj, 1, amt * 1.4, true);
+  }
+
+  function insetObject(obj, opts) {
+    const insetF = clamp(opts.inset !== undefined ? +opts.inset : 0.28, 0.05, 0.85);
+    const depth = opts.depth !== undefined ? +opts.depth : -0.05;
+    const sc = 1 - insetF;
+    const dirMap = { '+x': [1,0,0], '-x': [-1,0,0], '+y': [0,1,0], '-y': [0,-1,0], '+z': [0,0,1], '-z': [0,0,-1] };
+    const wantDir = opts.dir ? dirMap[String(opts.dir).toLowerCase()] : null;
+    const wantSet = Array.isArray(opts.face_indices) ? new Set(opts.face_indices) : null;
+    const newCol = opts.color ? parseColor(opts.color) : null;
+    const p = Array.from(obj.positions);
+    const c = Array.from(obj.colors);
+    const idx = Array.from(obj.indices);
+    const triCount = (idx.length / 3) | 0;
+    for (let t = 0; t < triCount; t++) {
+      const a = idx[t * 3], b = idx[t * 3 + 1], d = idx[t * 3 + 2];
+      const pa = [p[a*3], p[a*3+1], p[a*3+2]];
+      const pb = [p[b*3], p[b*3+1], p[b*3+2]];
+      const pd = [p[d*3], p[d*3+1], p[d*3+2]];
+      const fn = norm3(cross3(sub3(pb, pa), sub3(pd, pa)));
+      const match = wantSet ? wantSet.has(t) : (wantDir ? dot3(fn, wantDir) > 0.55 : false);
+      if (!match) continue;
+      const ctr = mul3(add3(add3(pa, pb), pd), 1 / 3);
+      const off = mul3(fn, depth);
+      const inner = [pa, pb, pd].map(pt => add3(add3(ctr, mul3(sub3(pt, ctr), sc)), off));
+      const base = (p.length / 3) | 0;
+      const ec = newCol || [c[a*3], c[a*3+1], c[a*3+2]];
+      for (let k = 0; k < 3; k++) {
+        p.push(inner[k][0], inner[k][1], inner[k][2]);
+        c.push(ec[0], ec[1], ec[2]);
+      }
+      idx[t * 3] = base; idx[t * 3 + 1] = base + 1; idx[t * 3 + 2] = base + 2;
+      idx.push(a, b, base + 1, a, base + 1, base);
+      idx.push(b, d, base + 2, b, base + 2, base + 1);
+      idx.push(d, a, base, d, base, base + 2);
+    }
+    obj.positions = new Float32Array(p);
+    obj.colors = new Float32Array(c);
+    obj.indices = new Uint32Array(idx);
+    ensureOutwardWinding(obj);
+    return computeNormalsAndUVs(obj);
+  }
+
+  function decimateObject(obj, opts) {
+    const srcPos = obj.positions, srcCol = obj.colors, srcIdx = obj.indices;
+    const origTris = (srcIdx.length / 3) | 0;
+    if (origTris <= 12) return obj;
+    const targetTris = opts.target_tris
+      ? Math.max(12, Math.round(+opts.target_tris))
+      : Math.max(12, Math.round(origTris * clamp(+opts.ratio || 0.65, 0.15, 0.95)));
+    if (targetTris >= origTris) return obj;
+    const b = getObjectBounds(obj);
+    if (!b) return obj;
+    const maxSpan = Math.max(0.01, b.size[0], b.size[1], b.size[2]);
+
+    function clusterAt(cellSize) {
+      const inv = 1 / Math.max(1e-5, cellSize);
+      const cellMap = new Map();
+      const sums = [];
+      const vMap = new Int32Array((srcPos.length / 3) | 0);
+      for (let i = 0; i < vMap.length; i++) {
+        const i3 = i * 3;
+        const cx = Math.floor((srcPos[i3] - b.min[0]) * inv);
+        const cy = Math.floor((srcPos[i3 + 1] - b.min[1]) * inv);
+        const cz = Math.floor((srcPos[i3 + 2] - b.min[2]) * inv);
+        const key = cx + ',' + cy + ',' + cz;
+        let id = cellMap.get(key);
+        if (id === undefined) {
+          id = sums.length;
+          cellMap.set(key, id);
+          sums.push([srcPos[i3], srcPos[i3+1], srcPos[i3+2], srcCol[i3], srcCol[i3+1], srcCol[i3+2], 1]);
+        } else {
+          const s = sums[id];
+          s[0] += srcPos[i3]; s[1] += srcPos[i3+1]; s[2] += srcPos[i3+2];
+          s[3] += srcCol[i3]; s[4] += srcCol[i3+1]; s[5] += srcCol[i3+2]; s[6]++;
+        }
+        vMap[i] = id;
+      }
+      const newIdx = [];
+      for (let t = 0; t + 2 < srcIdx.length; t += 3) {
+        const a = vMap[srcIdx[t]], b0 = vMap[srcIdx[t+1]], c0 = vMap[srcIdx[t+2]];
+        if (a !== b0 && b0 !== c0 && c0 !== a) newIdx.push(a, b0, c0);
+      }
+      return { sums, newIdx };
+    }
+
+    let lo = maxSpan * 0.005, hi = maxSpan * 0.45, best = null;
+    for (let it = 0; it < 12; it++) {
+      const mid = (lo + hi) * 0.5;
+      const res = clusterAt(mid);
+      const tc = (res.newIdx.length / 3) | 0;
+      if (tc >= 8 && (!best || Math.abs(tc - targetTris) < Math.abs(best.tc - targetTris))) {
+        best = { sums: res.sums, newIdx: res.newIdx, tc };
+      }
+      if (tc > targetTris) lo = mid;
+      else hi = mid;
+    }
+    if (!best || best.tc >= origTris || best.tc < 4) return obj;
+    const np = new Float32Array(best.sums.length * 3);
+    const nc = new Float32Array(best.sums.length * 3);
+    for (let i = 0; i < best.sums.length; i++) {
+      const s = best.sums[i], inv = 1 / s[6];
+      np[i*3] = s[0]*inv; np[i*3+1] = s[1]*inv; np[i*3+2] = s[2]*inv;
+      nc[i*3] = s[3]*inv; nc[i*3+1] = s[4]*inv; nc[i*3+2] = s[5]*inv;
+    }
+    obj.positions = np;
+    obj.colors = nc;
+    obj.indices = new Uint32Array(best.newIdx);
+    ensureOutwardWinding(obj);
+    return computeNormalsAndUVs(obj);
+  }
+
+  function attachObjectTo(obj, anchor, side, embed) {
+    const ba = getObjectBounds(anchor), bo = getObjectBounds(obj);
+    if (!ba || !bo) return obj;
+    const emb = embed !== undefined ? +embed : 0.12;
+    let s = String(side || 'nearest').toLowerCase();
+    if (s === 'nearest') {
+      const dx = bo.center[0] - ba.center[0];
+      const dy = bo.center[1] - ba.center[1];
+      const dz = bo.center[2] - ba.center[2];
+      const ax = Math.abs(dx) / Math.max(0.05, ba.size[0] + bo.size[0]);
+      const ay = Math.abs(dy) / Math.max(0.05, ba.size[1] + bo.size[1]);
+      const az = Math.abs(dz) / Math.max(0.05, ba.size[2] + bo.size[2]);
+      if (ay >= ax && ay >= az) s = dy >= 0 ? '+y' : '-y';
+      else if (az >= ax) s = dz >= 0 ? '+z' : '-z';
+      else s = dx >= 0 ? '+x' : '-x';
+    }
+    const shift = [0, 0, 0];
+    if (s === '+y') shift[1] = (ba.max[1] - bo.min[1]) - emb;
+    else if (s === '-y') shift[1] = (ba.min[1] - bo.max[1]) + emb;
+    else if (s === '+x') shift[0] = (ba.max[0] - bo.min[0]) - emb;
+    else if (s === '-x') shift[0] = (ba.min[0] - bo.max[0]) + emb;
+    else if (s === '+z') shift[2] = (ba.max[2] - bo.min[2]) - emb;
+    else if (s === '-z') shift[2] = (ba.min[2] - bo.max[2]) + emb;
+    return transformPositions(obj, shift, null, null, null);
   }
 
   function mergeObjects(list, newName, group) {
@@ -957,6 +1315,7 @@
       group: group || list[0].group,
       material: list[0].material,
       studded: list[0].studded,
+      double_sided: list.some(o => o.doubleSided),
       flat_shaded: list[0].flatShaded,
     }, pos, col, idx);
   }
@@ -997,6 +1356,22 @@
       twistObject(target, opts.axis || 'y', +opts.angle || 0);
     } else if (op === 'extrude') {
       extrudeObject(target, opts);
+    } else if (op === 'inset') {
+      insetObject(target, opts);
+    } else if (op === 'bevel') {
+      bevelObject(target, opts.amount);
+    } else if (op === 'decimate') {
+      decimateObject(target, opts);
+    } else if (op === 'smooth_topology') {
+      smoothTopologyObject(target, opts.iterations, opts.strength, false);
+    } else if (op === 'attach_to') {
+      const anchorName = opts.target || opts.to;
+      const anchor = objectsMap.get(anchorName);
+      if (!anchor) throw new Error('Anchor attach_to tidak ditemukan: ' + anchorName);
+      attachObjectTo(target, anchor, opts.side, opts.embed);
+    } else if (op === 'fix_normals') {
+      ensureOutwardWinding(target);
+      computeNormalsAndUVs(target);
     } else if (op === 'subdivide') {
       subdivideObject(target, opts.levels || 1);
     } else if (op === 'paint_zones') {
@@ -1004,6 +1379,7 @@
     } else if (op === 'set_material') {
       if (opts.material !== undefined) target.material = normalizeMatName(opts.material);
       if (opts.studded !== undefined) target.studded = !!opts.studded;
+      if (opts.double_sided !== undefined) target.doubleSided = !!opts.double_sided;
       if (opts.flat_shaded !== undefined) {
         target.flatShaded = !!opts.flat_shaded;
         computeNormalsAndUVs(target);
@@ -1133,23 +1509,55 @@
 
   function getSceneInfo(objectsMap) {
     let totalTris = 0;
+    let totalVerts = 0;
     let mnX = 1e9, mnY = 1e9, mnZ = 1e9, mxX = -1e9, mxY = -1e9, mxZ = -1e9;
     const objects = [];
+    const boxes = [];
     for (const o of objectsMap.values()) {
       const s = summarizeObj(o);
       totalTris += s.tris;
+      totalVerts += (o.positions.length / 3) | 0;
       objects.push(s);
       const b = getObjectBounds(o);
       if (b) {
+        boxes.push({ name: o.name, b, vol: b.size[0] * b.size[1] * b.size[2] });
         if (b.min[0] < mnX) mnX = b.min[0]; if (b.max[0] > mxX) mxX = b.max[0];
         if (b.min[1] < mnY) mnY = b.min[1]; if (b.max[1] > mxY) mxY = b.max[1];
         if (b.min[2] < mnZ) mnZ = b.min[2]; if (b.max[2] > mxZ) mxZ = b.max[2];
       }
     }
+    const floatingParts = [];
+    if (boxes.length > 1) {
+      let rootIdx = 0;
+      for (let i = 1; i < boxes.length; i++) {
+        if (boxes[i].vol > boxes[rootIdx].vol) rootIdx = i;
+      }
+      const pad = 0.18;
+      const touches = (a, b) =>
+        a.min[0] - pad <= b.max[0] && a.max[0] + pad >= b.min[0] &&
+        a.min[1] - pad <= b.max[1] && a.max[1] + pad >= b.min[1] &&
+        a.min[2] - pad <= b.max[2] && a.max[2] + pad >= b.min[2];
+      const visited = new Set([rootIdx]);
+      const queue = [rootIdx];
+      while (queue.length) {
+        const cur = queue.shift();
+        for (let i = 0; i < boxes.length; i++) {
+          if (!visited.has(i) && touches(boxes[cur].b, boxes[i].b)) {
+            visited.add(i);
+            queue.push(i);
+          }
+        }
+      }
+      for (let i = 0; i < boxes.length; i++) {
+        if (!visited.has(i)) floatingParts.push(boxes[i].name);
+      }
+    }
     return {
       count: objects.length,
       total_tris: totalTris,
+      total_verts: totalVerts,
       roblox_ok: totalTris <= 20000,
+      floating_parts: floatingParts,
       bounds: objects.length ? {
         min: [+mnX.toFixed(2), +mnY.toFixed(2), +mnZ.toFixed(2)],
         max: [+mxX.toFixed(2), +mxY.toFixed(2), +mxZ.toFixed(2)],
@@ -1231,22 +1639,23 @@
       return 0;
     }
 
-    function getMatIndex(matName, studded) {
-      const key = matName + '|' + (studded ? 1 : 0);
+    function getMatIndex(matName, studded, doubleSided) {
+      const key = matName + '|' + (studded ? 1 : 0) + '|' + (doubleSided ? 1 : 0);
       if (matMap.has(key)) return matMap.get(key);
       const pbr = {
         baseColorFactor: matName === 'Glass' ? [1, 1, 1, 0.45] : [1, 1, 1, 1],
-        metallicFactor: matName === 'Metal' ? 0.85 : (matName === 'Foil' ? 0.9 : 0.05),
-        roughnessFactor: matName === 'Metal' ? 0.25 : (matName === 'Glass' ? 0.1 : (matName === 'SmoothPlastic' ? 0.42 : 0.65)),
+        metallicFactor: matName === 'Metal' ? 0.85 : (matName === 'Foil' ? 0.9 : 0.0),
+        roughnessFactor: matName === 'Metal' ? 0.22 : (matName === 'Glass' ? 0.08 : (matName === 'SmoothPlastic' ? 0.32 : 0.45)),
       };
       if (studded && matName !== 'Neon' && matName !== 'Glass') {
         pbr.baseColorTexture = { index: ensureStudTexture() };
       }
       const mat = {
-        name: key.replace('|', '_'),
+        name: key.replace(/\|/g, '_'),
         pbrMetallicRoughness: pbr,
         extras: { robloxMaterial: matName, studded: !!studded },
       };
+      if (doubleSided) mat.doubleSided = true;
       if (matName === 'Neon') mat.emissiveFactor = [1, 1, 1];
       if (matName === 'Glass') mat.alphaMode = 'BLEND';
       const idx = materials.length;
@@ -1278,7 +1687,7 @@
       const uvAcc = pushAccessor(o.uvs, 5126, 'VEC2', 34962);
       const colAcc = pushAccessor(linCol, 5126, 'VEC3', 34962);
       const idxAcc = pushAccessor(idxBuf, useU16 ? 5123 : 5125, 'SCALAR', 34963);
-      const matIdx = getMatIndex(normalizeMatName(o.material), !!o.studded);
+      const matIdx = getMatIndex(normalizeMatName(o.material), !!o.studded, !!o.doubleSided);
       meshes.push({
         name: o.name,
         primitives: [{ attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc, COLOR_0: colAcc }, indices: idxAcc, material: matIdx }],
@@ -1452,6 +1861,8 @@
     getSceneInfo,
     mirrorObjectX,
     summarizeObj,
+    computeSignedVolume,
+    ensureOutwardWinding,
     createStudPngBytes,
     createStudCanvasDataUrl,
     exportModularGLB,

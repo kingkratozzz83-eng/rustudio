@@ -614,6 +614,15 @@ body.theme-mc .ccol-sw,body.theme-mc .ccol-prev{border-radius:4px}
 #sendRustudioBtn{color:#ecfdf5;font-weight:700;gap:5px;padding:0 10px}
 #sendFmtBtn{padding:0 7px;min-width:26px}
 #sendRustudioMenu{right:8px;left:auto;min-width:230px}
+#polyWireBtn{gap:4px;padding:0 8px;font-size:11px;font-weight:700;color:#93c5fd}
+#polyWireBtn.on{color:#38bdf8;background:rgba(56,189,248,.18)}
+#topoMenu{right:8px;left:auto;min-width:240px;padding:8px;gap:6px}
+#topoMenu .tm-stats{font:10.5px ui-monospace,monospace;color:#cbd5e1;padding:4px 6px;border-radius:8px;background:rgba(15,23,42,.55);line-height:1.45}
+#topoMenu .tm-bar{height:5px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:4px}
+#topoMenu .tm-bar>i{display:block;height:100%;background:#34d399;width:0%;transition:width .2s}
+#topoMenu .tm-row{display:flex;gap:4px}
+#topoMenu .tm-row button{flex:1;justify-content:center;font-size:10.5px;padding:6px 4px;border-radius:8px}
+#topoMenu .tm-row button.on{background:rgba(56,189,248,.28);color:#e0f2fe;border:1px solid rgba(56,189,248,.5)}
 #backRustudioBtn{color:#fca5a5}
 #miniRustudioBtn{color:#7dd3fc;gap:4px;padding:0 8px}
 body.ai-session #miniRustudioBtn{color:#ecfdf5;background:linear-gradient(135deg,rgba(16,185,129,.35),rgba(56,189,248,.32));border-color:rgba(52,211,153,.65);font-weight:700}
@@ -638,7 +647,8 @@ body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
   <button data-wm="rig"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/><path d="M9 9l6 6"/></svg><span data-i18n="mode_rig">Rig</span></button>
  </div>
  <span class="sp"></span>
- <span id="mbadge" class="glass" title="Ketuk untuk Roblox Preflight"></span>
+ <button id="polyWireBtn" class="glass" title="Mode Wireframe / Segitiga (Meshy Style)" style="border-radius:999px;height:30px;display:inline-flex;align-items:center;border:1px solid rgba(255,255,255,.16);background:rgba(20,26,42,.65);cursor:pointer"><svg class="ico" style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 21,19 3,19" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="12" y1="3" x2="12" y2="19" stroke="currentColor" stroke-width="1.4"/><line x1="7.5" y1="11" x2="16.5" y2="11" stroke="currentColor" stroke-width="1.4"/></svg><span id="polyWireLbl">Solid</span></button>
+ <span id="mbadge" class="glass" title="Info Triangles &amp; Kontrol Topologi"></span>
  <div class="pill-grp glass" id="sendRustudioGrp" style="display:none">
   <button id="sendRustudioBtn" title="Kirim otomatis ke Map RuStudio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg><span>Ke Map</span></button>
   <button id="sendFmtBtn" title="Pilih format kirim (.rbxmx / .glb / .obj)">▾</button>
@@ -714,6 +724,24 @@ body.ai-mini #agentHud{top:8px;font-size:10px;padding:4px 8px}
  <button data-sfmt="rbxmx">Kirim .rbxmx (Part / Model Roblox)</button>
  <button data-sfmt="glb">Kirim .glb (Sculpt / Mesh / Rig)</button>
  <button data-sfmt="obj">Kirim .obj (Mesh Statis)</button>
+</div>
+
+<div class="menu glass" id="topoMenu">
+ <div class="tm-stats">
+  <div id="topoStatTxt">Tris: 0 / 20,000 | Parts: 0</div>
+  <div class="tm-bar"><i id="topoBarFill"></i></div>
+ </div>
+ <div class="tm-row">
+  <button data-tshade="solid" class="on">Solid</button>
+  <button data-tshade="wire_solid">Wire+</button>
+  <button data-tshade="wireframe">Wire</button>
+ </div>
+ <button id="topoSubdivBtn">+ Subdivide (Tambah Detail Tris)</button>
+ <button id="topoDecimBtn">− Decimate (Kurangi 35% Tris)</button>
+ <button id="topoSmoothBtn">Smooth Topology (Rapi)</button>
+ <button id="topoFlatBtn">Toggle Flat / Smooth Shading</button>
+ <button id="topoFixNrmBtn">Perbaiki Arah Normal (Fix Inside-Out)</button>
+ <button id="topoPreflightBtn">Roblox Preflight &amp; Skala…</button>
 </div>
 
 <!-- Part Properties Sheet -->
@@ -1601,13 +1629,13 @@ function projectAxisScreenDir(origin,ax){
 }
 
 const LIGHT_PRESETS={
-  studio:{skyColor:'#191e29',keyIntensity:0.88,keyAzimuth:45,keyElevation:55,keyColor:'#ffffff',ambientIntensity:0.9,rimIntensity:0.4,rimColor:'#8ec5ff',grid1:0x4c566b,grid2:0x272d3b,hemiSky:0xfff9f2,hemiGnd:0x333c4f},
+  studio:{skyColor:'#1d2638',keyIntensity:1.35,keyAzimuth:40,keyElevation:56,keyColor:'#ffffff',ambientIntensity:1.35,rimIntensity:0.6,rimColor:'#a5d8ff',grid1:0x4c566b,grid2:0x272d3b,hemiSky:0xffffff,hemiGnd:0x5c6982},
   day:{skyColor:'#7ec8f8',keyIntensity:1.35,keyAzimuth:35,keyElevation:68,keyColor:'#fff7e0',ambientIntensity:1.15,rimIntensity:0.35,rimColor:'#b8e3ff',grid1:0x5280a6,grid2:0x6ba2cc,hemiSky:0xffffff,hemiGnd:0x5a738c},
   sunset:{skyColor:'#3b243f',keyIntensity:1.25,keyAzimuth:290,keyElevation:22,keyColor:'#ff9452',ambientIntensity:0.7,rimIntensity:0.65,rimColor:'#b478ff',grid1:0x7c4e6b,grid2:0x4b2e4d,hemiSky:0xffb88c,hemiGnd:0x2a1830},
   night:{skyColor:'#0b1120',keyIntensity:0.65,keyAzimuth:210,keyElevation:50,keyColor:'#8db4ff',ambientIntensity:0.42,rimIntensity:0.85,rimColor:'#38bdf8',grid1:0x283858,grid2:0x162038,hemiSky:0x6085b8,hemiGnd:0x0c1020},
   white:{skyColor:'#e6ebf2',keyIntensity:1.05,keyAzimuth:45,keyElevation:60,keyColor:'#ffffff',ambientIntensity:1.25,rimIntensity:0.3,rimColor:'#94a3b8',grid1:0x9aa5b5,grid2:0xc8d1de,hemiSky:0xffffff,hemiGnd:0xb8c4d4}
 };
-const lighting={preset:'studio',skyColor:'#191e29',keyIntensity:0.88,keyAzimuth:45,keyElevation:55,keyColor:'#ffffff',ambientIntensity:0.9,rimIntensity:0.4,rimColor:'#8ec5ff',pointOn:false,pointColor:'#ffd28a',pointIntensity:1.35};
+const lighting={preset:'studio',skyColor:'#1d2638',keyIntensity:1.35,keyAzimuth:40,keyElevation:56,keyColor:'#ffffff',ambientIntensity:1.35,rimIntensity:0.6,rimColor:'#a5d8ff',pointOn:false,pointColor:'#ffd28a',pointIntensity:1.35};
 
 function applyLighting(patch,presetName){
   if(presetName&&LIGHT_PRESETS[presetName]){
@@ -2434,11 +2462,31 @@ function cloneMeshData(m){
 function sSnap(){sUndoS.push(cloneMeshData(sculptMeshData));if(sUndoS.length>25)sUndoS.shift();sRedoS=[]}
 function updateMeshBadge(){
   const b=$('#mbadge');
-  if(!sculptMeshData||!sculptMeshData.indices.length){b.style.display='none';updatePreflightUI();return}
-  const t=sculptMeshData.indices.length/3;
+  const polyCount=(typeof polyObjects!=='undefined')?polyObjects.size:0;
+  let polyTris=0,polyVerts=0;
+  if(polyCount){
+    polyObjects.forEach(o=>{
+      if(o.indices)polyTris+=(o.indices.length/3)|0;
+      if(o.positions)polyVerts+=(o.positions.length/3)|0;
+    });
+  }
+  const sTris=(sculptMeshData&&sculptMeshData.indices)?(sculptMeshData.indices.length/3)|0:0;
+  const sVerts=(sculptMeshData&&sculptMeshData.positions)?(sculptMeshData.positions.length/3)|0:0;
+  const totalT=polyTris+sTris;
+  const totalV=polyVerts+sVerts;
+  const limit=polyCount?20000:10000;
   const fmt=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
-  b.style.display='inline-flex';b.className='glass '+(t<=10000?'ok':'over');
-  b.innerHTML=`<span>${fmt(t)}T</span>${t<=10000?ICONS.ok:ICONS.warn}`;
+  const stTxt=$('#topoStatTxt'),fill=$('#topoBarFill');
+  if(stTxt){stTxt.textContent=`Tris: ${totalT.toLocaleString()}/${limit.toLocaleString()} | Verts: ${totalV.toLocaleString()} | Parts: ${polyCount}`;}
+  if(fill){
+    const pct=Math.min(100,Math.round((totalT/limit)*100));
+    fill.style.width=pct+'%';
+    fill.style.background=totalT<=limit?'#34d399':'#f87171';
+  }
+  if(!totalT){b.style.display='none';updatePreflightUI();return;}
+  b.style.display='inline-flex';b.className='glass '+(totalT<=limit?'ok':'over');
+  const partTag=polyCount?` • ${polyCount}P`:'';
+  b.innerHTML=`<span>${fmt(totalT)}T${partTag}</span>${totalT<=limit?ICONS.ok:ICONS.warn}`;
   updatePreflightUI();
 }
 function applySculptShading(overrideMode){
@@ -2502,7 +2550,7 @@ function openRigSubtab(tab){
   if(tab==='scale')updatePreflightUI();
 }
 $$('[data-rt]').forEach(b=>b.onclick=()=>openRigSubtab(b.dataset.rt));
-$('#mbadge').onclick=()=>openRigSubtab('scale');
+if($('#topoPreflightBtn'))$('#topoPreflightBtn').onclick=()=>{hideMenus();openRigSubtab('scale');};
 $('#openPreflight').onclick=()=>{hideMenus();openRigSubtab('scale')};
 $('#openTimelapse').onclick=()=>{hideMenus();openRigSubtab('live')};
 $('#openLightMenu').onclick=()=>{hideMenus();openRigSubtab('light')};
@@ -3240,16 +3288,21 @@ const H={
   _hello:a=>{mc.client=a.name||'AI';mc.init=true;mc.tools=false;mc.err='';note('initialize ← '+mc.client);return'ok'},
   _event:a=>{if(a.tools)mc.tools=true;note(a.text||'event');return'ok'},
   screenshot:a=>{
-    a=a||{};const o={...cv,t:cv.t.clone()},prevRing=brushRing.visible,prevShading=sculpt.shading;
+    a=a||{};const o={...cv,t:cv.t.clone()},prevRing=brushRing.visible,prevShading=sculpt.shading,prevPolySh=polyShadingMode;
     brushRing.visible=false;
-    if(a.shading&&['lit','clay','wireframe'].includes(a.shading))applySculptShading(a.shading);
+    if(a.wireframe)applyPolyShadingMode('wire_solid');
+    else if(a.shading&&['solid','lit','clay','wire_solid','wireframe'].includes(a.shading)){
+      if(a.shading==='wire_solid'||a.shading==='solid')applyPolyShadingMode(a.shading);
+      else if(a.shading==='wireframe')applyPolyShadingMode('wireframe');
+      else applySculptShading(a.shading);
+    }
     if(!(a.azimuth!=null||a.distance!=null||a.target!=null))fitCamera();
     const tgt=v3(a.target);if(tgt)cv.t.set(tgt[0],tgt[1],tgt[2]);
     if(a.azimuth!=null)cv.yaw=a.azimuth*Math.PI/180;
     if(a.elevation!=null)cv.pitch=clamp(a.elevation*Math.PI/180,-1.5,1.5);
     if(a.distance!=null)cv.d=Math.max(1.2,a.distance);
     render();const img=renderer.domElement.toDataURL('image/jpeg',.82).split(',')[1];
-    Object.assign(cv,o);applySculptShading(prevShading);brushRing.visible=prevRing;
+    Object.assign(cv,o);applyPolyShadingMode(prevPolySh);applySculptShading(prevShading);brushRing.visible=prevRing;
     return{__img:img};
   },
   // 9 Sculpting tools
@@ -3318,25 +3371,25 @@ const H={
   export_fbx:a=>window.PolyEngine.exportModularFBX([...polyObjects.values()],sculptMeshData,a||{}),
   poly_loft:a=>{
     const o=window.PolyEngine.createLoft(a||{});
-    polyObjects.set(o.name,o);syncPolyThree(o.name);updatePreflightUI();
+    polyObjects.set(o.name,o);syncPolyThree(o.name);updateMeshBadge();
     showHud('AI membuat '+o.name,1000);
     return window.PolyEngine.summarizeObj(o);
   },
   poly_primitive:a=>{
     const o=window.PolyEngine.createPrimitive(a||{});
-    polyObjects.set(o.name,o);syncPolyThree(o.name);updatePreflightUI();
+    polyObjects.set(o.name,o);syncPolyThree(o.name);updateMeshBadge();
     showHud('AI membuat '+o.name,1000);
     return window.PolyEngine.summarizeObj(o);
   },
   poly_mesh:a=>{
     const o=window.PolyEngine.createCustomMesh(a||{});
-    polyObjects.set(o.name,o);syncPolyThree(o.name);updatePreflightUI();
+    polyObjects.set(o.name,o);syncPolyThree(o.name);updateMeshBadge();
     showHud('AI membuat mesh '+o.name,1000);
     return window.PolyEngine.summarizeObj(o);
   },
   poly_edit:a=>{
     const res=window.PolyEngine.editObject(polyObjects,a||{});
-    syncAllPolyThree();updatePreflightUI();
+    syncAllPolyThree();updateMeshBadge();
     return res;
   },
   poly_sculpt_detail:a=>{
@@ -3344,16 +3397,21 @@ const H={
     const o=polyObjects.get(a.name);
     if(!o)throw new Error('Objek modular tidak ditemukan: '+a.name);
     const res=window.PolyEngine.sculptDetail(o,a.strokes||[]);
-    syncPolyThree(o.name);updatePreflightUI();
+    syncPolyThree(o.name);updateMeshBadge();
     return res;
   },
   poly_ground:a=>{
     const res=window.PolyEngine.groundScene(polyObjects,a||{});
-    syncAllPolyThree();fitCamera();render();updatePreflightUI();
+    syncAllPolyThree();fitCamera();render();updateMeshBadge();
     return res;
   },
+  set_shading:a=>{
+    const m=(a&&a.mode)||'solid';
+    applyPolyShadingMode(m);needsRender=true;render();
+    return{ok:true,mode:polyShadingMode};
+  },
   poly_scene_info:()=>window.PolyEngine.getSceneInfo(polyObjects),
-  poly_clear:()=>{clearAllPoly();updatePreflightUI();return{ok:true};},
+  poly_clear:()=>{clearAllPoly();updateMeshBadge();return{ok:true};},
   export_glb:a=>{
     a=a||{};
     const robloxScale=a.roblox_scale!==false,includeRig=a.include_rig!==false,includeAnims=a.include_animations!==false;
@@ -3464,9 +3522,14 @@ const H={
   multi_angle_screenshot:a=>{
     a=a||{};
     const angles=(Array.isArray(a.angles)&&a.angles.length?a.angles:['front','right','back','iso']).slice(0,4);
-    const o={...cv,t:cv.t.clone()},prevRing=brushRing.visible,prevShading=sculpt.shading;
+    const o={...cv,t:cv.t.clone()},prevRing=brushRing.visible,prevShading=sculpt.shading,prevPolySh=polyShadingMode;
     brushRing.visible=false;
-    if(a.shading&&['lit','clay','wireframe'].includes(a.shading))applySculptShading(a.shading);
+    if(a.wireframe)applyPolyShadingMode('wire_solid');
+    else if(a.shading&&['solid','lit','clay','wire_solid','wireframe'].includes(a.shading)){
+      if(a.shading==='wire_solid'||a.shading==='solid')applyPolyShadingMode(a.shading);
+      else if(a.shading==='wireframe')applyPolyShadingMode('wireframe');
+      else applySculptShading(a.shading);
+    }
     fitCamera();if(a.distance!=null)cv.d=Math.max(1.2,a.distance);
     const cols=angles.length<=2?angles.length:2,rows=Math.ceil(angles.length/cols);
     const cw=480,ch=360,outCv=document.createElement('canvas');outCv.width=cw*cols;outCv.height=ch*rows;
@@ -3479,7 +3542,7 @@ const H={
       ctx.fillStyle='rgba(15,20,30,0.72)';ctx.fillRect(x+8,y+8,78,22);
       ctx.fillStyle='#f1f5f9';ctx.font='bold 12px sans-serif';ctx.fillText(ang.toUpperCase(),x+16,y+23);
     });
-    Object.assign(cv,o);applySculptShading(prevShading);brushRing.visible=prevRing;
+    Object.assign(cv,o);applyPolyShadingMode(prevPolySh);applySculptShading(prevShading);brushRing.visible=prevRing;
     return{__img:outCv.toDataURL('image/jpeg',0.82).split(',')[1]};
   },
   set_lighting:a=>{
@@ -3547,6 +3610,7 @@ const polyObjects=new Map();
 const polyMeshes=new Map();
 const polyGroup=new THREE.Group();
 scene.add(polyGroup);
+let polyShadingMode='solid'; // 'solid' | 'wire_solid' | 'wireframe'
 let studThreeTex=null;
 function getStudThreeTexture(){
   if(studThreeTex)return studThreeTex;
@@ -3554,14 +3618,50 @@ function getStudThreeTexture(){
   const img=new Image();
   const tex=new THREE.Texture(img);
   tex.wrapS=THREE.RepeatWrapping;tex.wrapT=THREE.RepeatWrapping;
-  img.onload=()=>{tex.needsUpdate=true;render();};
+  img.onload=()=>{tex.needsUpdate=true;needsRender=true;render();};
   img.src=window.PolyEngine.createStudCanvasDataUrl();
   studThreeTex=tex;
   return tex;
 }
 function disposePolyMesh(name){
   const m=polyMeshes.get(name);
-  if(m){polyGroup.remove(m);if(m.geometry)m.geometry.dispose();if(m.material)m.material.dispose();polyMeshes.delete(name);}
+  if(m){
+    polyGroup.remove(m);
+    const wo=m.getObjectByName('__wireOverlay');
+    if(wo&&wo.material)wo.material.dispose();
+    if(m.geometry)m.geometry.dispose();
+    if(m.material)m.material.dispose();
+    polyMeshes.delete(name);
+  }
+}
+function applyPolyShadingToMesh(mesh,mode){
+  if(!mesh)return;
+  const wo=mesh.getObjectByName('__wireOverlay');
+  if(mode==='wireframe'){
+    if(mesh.material){mesh.material.wireframe=true;}
+    if(wo)wo.visible=false;
+  }else if(mode==='wire_solid'){
+    if(mesh.material){mesh.material.wireframe=false;}
+    if(wo)wo.visible=true;
+  }else{
+    if(mesh.material){mesh.material.wireframe=false;}
+    if(wo)wo.visible=false;
+  }
+}
+function applyPolyShadingMode(mode){
+  const m=(mode==='wire_solid'||mode==='wireframe')?mode:'solid';
+  polyShadingMode=m;
+  polyMeshes.forEach(mesh=>applyPolyShadingToMesh(mesh,m));
+  if(typeof sculptThreeMesh!=='undefined'&&sculptThreeMesh){
+    if(m==='wireframe'){applySculptShading('wireframe');}
+    else if(m==='wire_solid'){sculpt.wire=true;applySculptShading(sculpt.shading==='wireframe'?'lit':sculpt.shading);}
+    else{sculpt.wire=false;applySculptShading(sculpt.shading==='wireframe'?'lit':sculpt.shading);}
+  }
+  const btn=$('#polyWireBtn'),lbl=$('#polyWireLbl');
+  if(btn)btn.classList.toggle('on',m!=='solid');
+  if(lbl)lbl.textContent=m==='wire_solid'?'Wire+':(m==='wireframe'?'Wire':'Solid');
+  $$('#topoMenu [data-tshade]').forEach(b=>b.classList.toggle('on',b.dataset.tshade===m));
+  needsRender=true;
 }
 function syncPolyThree(name){
   disposePolyMesh(name);
@@ -3577,20 +3677,47 @@ function syncPolyThree(name){
   const isNeon=o.material==='Neon';
   const isMetal=o.material==='Metal'||o.material==='Foil';
   const isGlass=o.material==='Glass';
-  const matOpts={
-    vertexColors:true,
-    flatShading:!!o.flatShaded,
-    metalness:isMetal?0.85:0.06,
-    roughness:isMetal?0.25:(isGlass?0.12:(o.material==='SmoothPlastic'?0.42:0.65)),
-    side:THREE.DoubleSide,
-  };
-  if(isNeon){matOpts.color=0xffffff;matOpts.emissive=0xffffff;matOpts.emissiveIntensity=0.95;}
-  if(isGlass){matOpts.transparent=true;matOpts.opacity=0.45;}
-  if(o.studded&&!isNeon&&!isGlass){const tx=getStudThreeTexture();if(tx)matOpts.map=tx;}
-  const mat=isNeon?new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}):new THREE.MeshStandardMaterial(matOpts);
+  const isIce=o.material==='Ice';
+  const side=o.doubleSided?THREE.DoubleSide:THREE.FrontSide;
+  const studTex=(o.studded&&!isNeon&&!isGlass)?getStudThreeTexture():null;
+  let mat;
+  if(isNeon){
+    mat=new THREE.MeshBasicMaterial({vertexColors:true,side});
+  }else if(isMetal||isGlass||isIce){
+    const matOpts={
+      vertexColors:true,
+      flatShading:!!o.flatShaded,
+      metalness:isMetal?0.85:0.0,
+      roughness:isMetal?0.22:(isGlass?0.1:0.2),
+      side,
+    };
+    if(isGlass){matOpts.transparent=true;matOpts.opacity=0.45;}
+    if(studTex)matOpts.map=studTex;
+    mat=new THREE.MeshStandardMaterial(matOpts);
+  }else{
+    const matOpts={
+      vertexColors:true,
+      flatShading:!!o.flatShaded,
+      shininess:o.material==='SmoothPlastic'?30:14,
+      specular:new THREE.Color(0x282d3a),
+      side,
+    };
+    if(studTex)matOpts.map=studTex;
+    mat=new THREE.MeshPhongMaterial(matOpts);
+  }
   const mesh=new THREE.Mesh(g,mat);
   mesh.name=o.name;mesh.castShadow=!isNeon;mesh.receiveShadow=true;
+  const wireMat=new THREE.MeshBasicMaterial({
+    color:0x38bdf8,wireframe:true,transparent:true,opacity:0.42,
+    depthTest:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1
+  });
+  const wireOv=new THREE.Mesh(g,wireMat);
+  wireOv.name='__wireOverlay';
+  wireOv.visible=false;
+  mesh.add(wireOv);
+  applyPolyShadingToMesh(mesh,polyShadingMode);
   polyGroup.add(mesh);polyMeshes.set(name,mesh);
+  needsRender=true;
 }
 function syncAllPolyThree(){
   for(const n of [...polyMeshes.keys()])if(!polyObjects.has(n))disposePolyMesh(n);
@@ -3632,7 +3759,7 @@ const TOOLS=[
   T('set_scene','Ganti seluruh scene dengan daftar part.',{parts:{type:'array',items:{type:'object',properties:PP}}},['parts']),
   T('export_lua','Skrip Lua untuk Command Bar/Script Roblox Studio yang membangun Model.'),
   T('export_rbxmx','XML .rbxmx (impor langsung ke Studio).'),
-  T('screenshot','Tangkap viewport (gambar) untuk memeriksa hasil.',{azimuth:{type:'number'},elevation:{type:'number'},distance:{type:'number'},target:_a('Titik fokus [x,y,z]'),shading:{type:'string',enum:['lit','clay','wireframe']}}),
+  T('screenshot','Tangkap viewport (gambar) untuk memeriksa hasil.',{azimuth:{type:'number'},elevation:{type:'number'},distance:{type:'number'},target:_a('Titik fokus [x,y,z]'),shading:{type:'string',enum:['solid','lit','clay','wire_solid','wireframe']},wireframe:{type:'boolean'}}),
   T('sculpt_from_sdf','Bangun mesh organik mulus dari primitif SDF + Surface Nets.',{shapes:{type:'array',items:SDF_SHAPE},resolution:{type:'number'},smooth_iterations:{type:'number'},target_tris:{type:'number'}},['shapes']),
   T('remesh_scene_to_sculpt','Gabungkan semua Part di scene saat ini menjadi satu mesh sculpt mulus.',{resolution:{type:'number'},smooth_iterations:{type:'number'},blend:{type:'number'},target_tris:{type:'number'}}),
   T('sculpt_stroke','Jalankan goresan brush sculpting secara programatik pada mesh aktif.',{brush:{type:'string',enum:['clay','smooth','grab','inflate','crease','flatten']},points:{type:'array',items:_a('[x,y,z]')},radius:{type:'number'},strength:{type:'number'},subtract:{type:'boolean'},symmetry:{type:'array',items:{type:'string',enum:['x','y','z']}}},['brush','points']),
@@ -3655,14 +3782,15 @@ const TOOLS=[
   T('sculpt_boolean_sdf','Tambahkan atau pahat (union/subtract/intersect) bentuk SDF baru secara iteratif di atas resep SDF aktif.',{shapes:{type:'array',items:SDF_SHAPE},mode:{type:'string',enum:['append','replace']},resolution:{type:'number'},smooth_iterations:{type:'number'},target_tris:{type:'number'}},['shapes']),
   T('transform_mesh','Geser, putar, ubah skala, atau cerminkan sculpt mesh aktif beserta rig.',{translate:_a('[dx,dy,dz]'),rotate:_a('[rx,ry,rz]'),scale:_a('[sx,sy,sz]'),mirror:{type:'string',enum:['x','y','z']}}),
   T('set_camera','Atur sudut kamera viewport secara presisi atau gunakan preset (front, back, left, right, top, iso, fit).',{preset:{type:'string',enum:['front','back','left','right','top','iso','fit']},target:_a('[x,y,z]'),azimuth:{type:'number'},elevation:{type:'number'},distance:{type:'number'}}),
-  T('multi_angle_screenshot','Tangkap 4 sudut pandang sekaligus dalam 1 gambar grid 2x2 berlabel untuk inspeksi cepat.',{angles:{type:'array',items:{type:'string',enum:['front','back','left','right','top','iso']}},shading:{type:'string',enum:['lit','clay','wireframe']},distance:{type:'number'}}),
+  T('multi_angle_screenshot','Tangkap 4 sudut pandang sekaligus dalam 1 gambar grid 2x2 berlabel untuk inspeksi cepat.',{angles:{type:'array',items:{type:'string',enum:['front','back','left','right','top','iso']}},shading:{type:'string',enum:['solid','lit','clay','wire_solid','wireframe']},wireframe:{type:'boolean'},distance:{type:'number'}}),
   T('set_lighting','Atur pencahayaan studio dan langit 3D (preset studio/day/sunset/night/white, warna langit, intensitas & sudut lampu utama, ambient, rim, lampu titik).',{preset:{type:'string',enum:['studio','day','sunset','night','white']},sky_color:{type:'string'},key_intensity:{type:'number'},key_azimuth:{type:'number'},key_elevation:{type:'number'},key_color:{type:'string'},ambient_intensity:{type:'number'},rim_intensity:{type:'number'},rim_color:{type:'string'},point_on:{type:'boolean'},point_color:{type:'string'},point_intensity:{type:'number'}}),
   T('set_model_animation','Aktifkan atau hentikan animasi model 3D secara langsung (bekerja untuk Part Mode, Sculpt Mesh, maupun Rigged Mesh).',{preset:{type:'string',enum:['none','idle','spin','bounce','wave','walk','float']},playing:{type:'boolean'},speed:{type:'number'}}),
   T('run_cloth_physics','Jalankan simulasi fisika kain (Cloth Physics ala Blender) pada mesh aktif atau buat lembar kain baru (khusus Mode Lengkap).',{action:{type:'string',enum:['add_cloth','init','step','play','pause','reset','bake']},pin_mode:{type:'string',enum:['top','corners','center','none']},gravity:{type:'number'},wind:{type:'number'},stiffness:{type:'number'},steps:{type:'number'},color:{type:'string'},horizontal:{type:'boolean'}},['action']),
-  T('poly_loft','[Hybrid] Buat komponen makhluk/ekor/tubuh/tanduk/kaki melengkung halus (parallel-transport) dari array sections [{pos,rx,ry,rot,color,ridge}].',{name:{type:'string'},group:{type:'string'},sides:{type:'number'},sections:{type:'array'},color:{type:'string'},material:{type:'string',enum:['Plastic','SmoothPlastic','Neon','Metal','Glass','Wood','Concrete','Brick','Foil','Ice']},studded:{type:'boolean'},flat_shaded:{type:'boolean'},cap_start:{type:'boolean'},cap_end:{type:'boolean'},twist_deg:{type:'number'}},['name','sections']),
-  T('poly_primitive','[Hybrid] Buat primitif stylized/low-poly: box, wedge, pyramid, prism, cone, cylinder, sphere, icosahedron, torus, crescent, diamond, claw, fur_tuft.',{name:{type:'string'},group:{type:'string'},shape:{type:'string',enum:['box','wedge','pyramid','prism','cone','cylinder','sphere','icosahedron','torus','crescent','diamond','claw','fur_tuft']},size:_a('[x,y,z]'),pos:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),segments:{type:'number'},taper_top:{type:'number'},taper_bottom:{type:'number'},bevel:{type:'number'},bend_deg:{type:'number'},bend_axis:{type:'string'},color:{type:'string'},color_top:{type:'string'},color_bottom:{type:'string'},material:{type:'string'},studded:{type:'boolean'},flat_shaded:{type:'boolean'}},['name','shape']),
-  T('poly_mesh','[Hybrid] Buat mesh poligon kustom dari vertices [[x,y,z]] & faces [[i,j,k,...]] (support face_colors/vertex_colors).',{name:{type:'string'},group:{type:'string'},vertices:{type:'array'},faces:{type:'array'},color:{type:'string'},face_colors:{type:'array'},vertex_colors:{type:'array'},pos:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),scale:_a('[x,y,z]'),material:{type:'string'},studded:{type:'boolean'},flat_shaded:{type:'boolean'}},['name','vertices','faces']),
-  T('poly_edit','[Hybrid] Edit/assembly objek modular. op: transform|bend|taper|twist|extrude|subdivide|paint_zones|set_material|duplicate|merge|delete. Mendukung mirror_x, radial_array (cth. 9 ekor kipas), dan zones[{type:"plane",axis,min,max,zigzag_amp,zigzag_freq,color}].',{op:{type:'string',enum:['transform','bend','taper','twist','extrude','subdivide','paint_zones','set_material','duplicate','merge','delete']},name:{type:'string'},names:{type:'array'},new_name:{type:'string'},prefix:{type:'string'},group:{type:'string'},mirror_x:{type:'boolean'},radial_array:{type:'object'},zones:{type:'array'},pos:_a('[x,y,z]'),offset:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),scale:{},axis:{type:'string'},toward:{type:'string'},angle:{type:'number'},start_scale:{type:'number'},end_scale:{type:'number'},dir:{type:'string'},distance:{type:'number'},levels:{type:'number'},material:{type:'string'},studded:{type:'boolean'},flat_shaded:{type:'boolean'}},['op']),
+  T('poly_loft','[Hybrid] Buat komponen makhluk/ekor/tubuh/tanduk/kaki melengkung halus (parallel-transport) dari array sections [{pos,rx,ry,rot,color,ridge}].',{name:{type:'string'},group:{type:'string'},sides:{type:'number'},sections:{type:'array'},color:{type:'string'},material:{type:'string',enum:['Plastic','SmoothPlastic','Neon','Metal','Glass','Wood','Concrete','Brick','Foil','Ice']},studded:{type:'boolean'},double_sided:{type:'boolean'},flat_shaded:{type:'boolean'},cap_start:{type:'boolean'},cap_end:{type:'boolean'},twist_deg:{type:'number'}},['name','sections']),
+  T('poly_primitive','[Hybrid] Buat primitif stylized/low-poly: box, wedge, pyramid, prism, cone, cylinder, sphere, icosahedron, torus, crescent, diamond, claw, fur_tuft, ear (2 lapis + color_inner), ruff/spike_ring (lingkaran bulu count,radius,spike_len,tilt_deg), eye_emblem (Neon).',{name:{type:'string'},group:{type:'string'},shape:{type:'string',enum:['box','wedge','pyramid','prism','cone','cylinder','sphere','icosahedron','torus','crescent','diamond','claw','fur_tuft','ear','ruff','spike_ring','eye_emblem']},size:_a('[x,y,z]'),pos:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),segments:{type:'number'},count:{type:'number'},radius:{type:'number'},spike_len:{type:'number'},tilt_deg:{type:'number'},taper_top:{type:'number'},taper_bottom:{type:'number'},bevel:{type:'number'},bend_deg:{type:'number'},bend_axis:{type:'string'},color:{type:'string'},color_top:{type:'string'},color_bottom:{type:'string'},color_inner:{type:'string'},color_tip:{type:'string'},material:{type:'string'},studded:{type:'boolean'},double_sided:{type:'boolean'},flat_shaded:{type:'boolean'}},['name','shape']),
+  T('poly_mesh','[Hybrid] Buat mesh poligon kustom dari vertices [[x,y,z]] & faces [[i,j,k,...]] (support face_colors/vertex_colors, auto outward normals).',{name:{type:'string'},group:{type:'string'},vertices:{type:'array'},faces:{type:'array'},color:{type:'string'},face_colors:{type:'array'},vertex_colors:{type:'array'},pos:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),scale:_a('[x,y,z]'),material:{type:'string'},studded:{type:'boolean'},double_sided:{type:'boolean'},flat_shaded:{type:'boolean'}},['name','vertices','faces']),
+  T('poly_edit','[Hybrid] Edit/topologi/assembly objek modular. op: transform|bend|taper|twist|extrude|inset|bevel|subdivide|decimate|smooth_topology|attach_to|fix_normals|paint_zones|set_material|duplicate|merge|delete. paint_zones default crisp per-face (support zigzag_amp, split_boundary, gradient). attach_to menempelkan part ke anchor agar tidak melayang.',{op:{type:'string',enum:['transform','bend','taper','twist','extrude','inset','bevel','subdivide','decimate','smooth_topology','attach_to','fix_normals','paint_zones','set_material','duplicate','merge','delete']},name:{type:'string'},names:{type:'array'},new_name:{type:'string'},prefix:{type:'string'},group:{type:'string'},target:{type:'string'},side:{type:'string'},embed:{type:'number'},mirror_x:{type:'boolean'},radial_array:{type:'object'},zones:{type:'array'},pos:_a('[x,y,z]'),offset:_a('[x,y,z]'),rot:_a('deg [x,y,z]'),scale:{},axis:{type:'string'},toward:{type:'string'},angle:{type:'number'},start_scale:{type:'number'},end_scale:{type:'number'},dir:{type:'string'},distance:{type:'number'},inset:{type:'number'},depth:{type:'number'},amount:{type:'number'},ratio:{type:'number'},target_tris:{type:'number'},iterations:{type:'number'},strength:{type:'number'},levels:{type:'number'},material:{type:'string'},studded:{type:'boolean'},double_sided:{type:'boolean'},flat_shaded:{type:'boolean'}},['op']),
+  T('set_shading','[Hybrid] Atur tampilan viewport wireframe ala Meshy AI (solid | wire_solid | wireframe).',{mode:{type:'string',enum:['solid','wire_solid','wireframe']}},['mode']),
   T('poly_sculpt_detail','[Hybrid] Sculpt detail permukaan terkendali (clamped strength<=0.35) hanya pada 1 komponen modular (raise|indent|pinch|crease|paint, support mirror_x).',{name:{type:'string'},strokes:{type:'array'}},['name','strokes']),
   T('poly_ground','[Hybrid] Posisikan dasar makhluk tepat di Y=0 (opsional skala target_height studs).',{target_height:{type:'number'},center_z:{type:'boolean'}}),
   T('poly_scene_info','[Hybrid] Ringkasan objek modular (nama, grup, tris, material, studded, bounds).'),
@@ -3749,8 +3877,38 @@ if(inRustudio){
   if($('#miniRustudioBtn'))$('#miniRustudioBtn').onclick=()=>{if(Android.minimizeToMini)Android.minimizeToMini();};
   if($('#mmMiniRustudioBtn'))$('#mmMiniRustudioBtn').onclick=()=>{closeMainMenu();if(Android.minimizeToMini)Android.minimizeToMini();};
 }
-const MN={addb:'#addm',menub:'#mainm',sendFmtBtn:'#sendRustudioMenu'};
+const MN={addb:'#addm',menub:'#mainm',sendFmtBtn:'#sendRustudioMenu',mbadge:'#topoMenu'};
 function hideMenus(){$$('.menu').forEach(m=>m.style.display='none')}
+if($('#polyWireBtn'))$('#polyWireBtn').onclick=()=>{
+  const next=polyShadingMode==='solid'?'wire_solid':(polyShadingMode==='wire_solid'?'wireframe':'solid');
+  applyPolyShadingMode(next);render();
+};
+$$('#topoMenu [data-tshade]').forEach(b=>b.onclick=()=>{applyPolyShadingMode(b.dataset.tshade);render();hideMenus();});
+if($('#topoSubdivBtn'))$('#topoSubdivBtn').onclick=()=>{
+  hideMenus();
+  if(hasPolyContent()){polyObjects.forEach(o=>window.PolyEngine.editObject(polyObjects,{op:'subdivide',name:o.name,levels:1}));syncAllPolyThree();updateMeshBadge();render();showHud('Subdivide selesai',1200);}
+};
+if($('#topoDecimBtn'))$('#topoDecimBtn').onclick=async()=>{
+  hideMenus();
+  if(hasPolyContent()){polyObjects.forEach(o=>window.PolyEngine.editObject(polyObjects,{op:'decimate',name:o.name,ratio:0.65}));syncAllPolyThree();updateMeshBadge();render();showHud('Decimate 35% selesai',1200);}
+  else if(sculptMeshData){const t=Math.max(400,Math.round((sculptMeshData.indices.length/3)*0.65));await H.decimate_mesh({target_tris:t});}
+};
+if($('#topoSmoothBtn'))$('#topoSmoothBtn').onclick=()=>{
+  hideMenus();
+  if(hasPolyContent()){polyObjects.forEach(o=>window.PolyEngine.editObject(polyObjects,{op:'smooth_topology',name:o.name,iterations:2,strength:0.35}));syncAllPolyThree();updateMeshBadge();render();showHud('Smooth Topology selesai',1200);}
+};
+if($('#topoFlatBtn'))$('#topoFlatBtn').onclick=()=>{
+  hideMenus();
+  if(hasPolyContent()){
+    const first=[...polyObjects.values()][0];const nextFlat=!(first&&first.flatShaded);
+    polyObjects.forEach(o=>window.PolyEngine.editObject(polyObjects,{op:'set_material',name:o.name,flat_shaded:nextFlat}));
+    syncAllPolyThree();render();showHud(nextFlat?'Flat Faceted aktif':'Smooth Shading aktif',1200);
+  }
+};
+if($('#topoFixNrmBtn'))$('#topoFixNrmBtn').onclick=()=>{
+  hideMenus();
+  if(hasPolyContent()){polyObjects.forEach(o=>window.PolyEngine.editObject(polyObjects,{op:'fix_normals',name:o.name}));syncAllPolyThree();render();showHud('Normal diperbaiki ke arah luar',1300);}
+};
 Object.entries(MN).forEach(([b,m])=>{const el=$('#'+b);if(el)el.addEventListener('click',e=>{e.stopPropagation();const o=$(m).style.display==='flex';hideMenus();if(!o)$(m).style.display='flex'})});
 document.addEventListener('click',()=>hideMenus());
 $('#pb').onclick=()=>{sheetOpen=!sheetOpen;ui()};
